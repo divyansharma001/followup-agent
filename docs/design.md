@@ -1,4 +1,4 @@
-# Phase 2: design
+# Design
 
 This covers the parts of the app, the invoice statuses and the tables.
 The tables are in [db/schema.sql](../db/schema.sql).
@@ -39,6 +39,7 @@ flowchart TB
 | API | Gives the web page its data, and saves what a person decides |
 | Web page | Needs attention, All invoices, Activity |
 
+- Gmail is reached with an app password or through Composio. The rest of the app does not know which.
 - The worker reads replies before it sends emails, so a fresh promise stops today's reminder.
 - If a reply is saved but not yet understood, emails for that invoice wait.
 - The worker and the API use the same rules code, so both follow the same rules.
@@ -102,7 +103,7 @@ If a person says the money did not arrive, it goes back to "Disputed", because t
 ## Rules for time
 
 - The playbook days are 0, 3 and 7, read from `playbook.json`.
-- After the final notice, the agent waits 3 more days, then hands the invoice to a person. The README leaves this wait open, so it is a setting.
+- After the final notice, the agent waits 3 more days, then hands the invoice to a person. The assignment leaves this wait open, so it is a setting.
 - One setting says how many real seconds make one business day. At 60 seconds, the full 10 days take 10 minutes.
 - The clock can be paused, so a tester has time to type a reply.
 - A promise has passed when its whole day is over, in India time.
@@ -128,6 +129,7 @@ If a person says the money did not arrive, it goes back to "Disputed", because t
 |---|---|
 | Same email sent twice | The email is saved as "sending" before it goes out, and invoice + round + step must be unique |
 | App stops in the middle of sending | It checks the Gmail Sent folder before trying again |
+| Gmail gives our email a new message ID | After sending, the agent reads the real ID and saves it, so replies still match |
 | Same reply handled twice | Each reply's message ID must be unique |
 | AI makes something up | Its quote must be in the reply, the invoice must belong to that customer, and amounts and dates must make sense |
 | AI is down or gives a bad answer | Try 3 times, then hand the reply to a person |
@@ -146,9 +148,9 @@ The full list of checks is in [guardrails-and-evals.md](guardrails-and-evals.md)
 
 The text can add other invoices of the same customer, as in "all three invoices".
 
-## Checked against the README
+## Checked against the assignment
 
-| README asks for | Where it is handled |
+| The assignment asks for | Where it is handled |
 |---|---|
 | Real emails following the playbook | Worker step 7 |
 | Adjustable timing | Clock settings |
@@ -184,4 +186,4 @@ The text can add other invoices of the same customer, as in "all three invoices"
 ## Known limit
 
 - If a dispute ends in a credit note, this version does not lower the invoice amount.
-- The README does not ask for it, so a person closes the invoice and a corrected one is issued.
+- The assignment does not ask for it, so a person closes the invoice and a corrected one is issued.

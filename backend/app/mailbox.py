@@ -1,4 +1,8 @@
-"""Talks to the mail server: SMTP to send, IMAP to read."""
+"""One mail account, reached in one of two ways: Gmail app password, or Composio.
+
+Both offer the same four actions, so the rest of the app does not care which is used:
+start, new_messages, find_sent and send.
+"""
 
 import imaplib
 import re
@@ -7,40 +11,48 @@ import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
 from email.message import EmailMessage
+from typing import Protocol
 
 from app.config import Settings
 
 TIMEOUT = 30
+Position = tuple[int, int]
+
+
+class LoginFailed(RuntimeError):
+    """The mail account refused us."""
+
+
+class Refused(RuntimeError):
+    """This one email can never be delivered."""
+
+
+class Mail(Protocol):
+    def start(self) -> Position:
+        """Where the inbox ends right now."""
+
+    def new_messages(self, after: Position) -> Iterator[tuple[Position, bytes | None]]:
+        """Emails after `after`, oldest first. Does not mark them as read."""
+
+    def find_sent(self, email: dict) -> str | None:
+        """The ID of this email if it already left, or None."""
+
+    def send(self, msg: EmailMessage) -> str:
+        """Send it. Returns the ID it really went out with."""
 
 
 @contextmanager
-def smtp(s: Settings) -> Iterator[smtplib.SMTP]:
-    if s.mail_security == "ssl":
-        client = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=TIMEOUT,
-                                  context=ssl.create_default_context())
-    else:
-        client = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=TIMEOUT)
-    with client:
-        if s.mail_security == "ssl":
-            client.login(s.agent_email, s.agent_password)
-        yield client
-
-
-@contextmanager
-def imap(s: Settings) -> Iterator[imaplib.IMAP4]:
-    if s.mail_security == "ssl":
-        client = imaplib.IMAP4_SSL(s.imap_host, s.imap_port, timeout=TIMEOUT,
-                                   ssl_context=ssl.create_default_context())
-    else:
-        client = imaplib.IMAP4(s.imap_host, s.imap_port, timeout=TIMEOUT)
+def connect(s: Settings) -> Iterator[Mail]:
+    if s.composio_api_key:
+        from app.composio import ComposioGmail
+        with ComposioGmail(s) as mail:
+            yield mail
+        return
+    mail = PasswordMail(s)
     try:
-        client.login(s.agent_email, s.agent_password)
-        yield client
+        yield mail
     finally:
-        try:
-            client.logout()
-        except (OSError, imaplib.IMAP4.error):
-            pass
+        mail.close()
 
 
 def _ok(answer):
@@ -50,37 +62,90 @@ def _ok(answer):
     return data
 
 
-def open_inbox(client: imaplib.IMAP4) -> tuple[int, int]:
-    """Returns (uid_validity, the newest message number)."""
-    _ok(client.select("INBOX", readonly=True))
-    validity = int(client.response("UIDVALIDITY")[1][0])
-    uids = _ok(client.uid("SEARCH", None, "ALL"))[0]
-    return validity, max((int(u) for u in (uids or b"").split()), default=0)
+class PasswordMail:
+    """IMAP to read and SMTP to send. Each opens only when needed."""
 
+    def __init__(self, s: Settings):
+        self.s, self._imap, self._smtp = s, None, None
 
-def new_messages(client: imaplib.IMAP4, after: int) -> Iterator[tuple[int, bytes]]:
-    """Messages after number `after`, oldest first. Does not mark them as read."""
-    found = _ok(client.uid("SEARCH", None, f"UID {after + 1}:*"))[0]
-    # "5:*" also returns the newest message when it is older than 5.
-    for uid in sorted(int(u) for u in (found or b"").split()):
-        if uid <= after:
-            continue
-        data = _ok(client.uid("FETCH", str(uid), "(BODY.PEEK[])"))
-        raw = next((part[1] for part in data if isinstance(part, tuple)), None)
-        if raw is not None:
-            yield uid, raw
+    @property
+    def imap(self) -> imaplib.IMAP4:
+        if self._imap is None:
+            s = self.s
+            client = (imaplib.IMAP4_SSL(s.imap_host, s.imap_port, timeout=TIMEOUT,
+                                        ssl_context=ssl.create_default_context())
+                      if s.mail_security == "ssl" else imaplib.IMAP4(s.imap_host, s.imap_port, timeout=TIMEOUT))
+            self._imap = client
+            try:
+                client.login(s.agent_email, s.agent_password)
+            except imaplib.IMAP4.error as error:
+                raise LoginFailed("Check the email address and app password") from error
+        return self._imap
 
+    @property
+    def smtp(self) -> smtplib.SMTP:
+        if self._smtp is None:
+            s = self.s
+            if s.mail_security == "ssl":
+                self._smtp = smtplib.SMTP_SSL(s.smtp_host, s.smtp_port, timeout=TIMEOUT,
+                                              context=ssl.create_default_context())
+                try:
+                    self._smtp.login(s.agent_email, s.agent_password)
+                except smtplib.SMTPAuthenticationError as error:
+                    raise LoginFailed("Check the email address and app password") from error
+            else:
+                self._smtp = smtplib.SMTP(s.smtp_host, s.smtp_port, timeout=TIMEOUT)
+        return self._smtp
 
-def was_sent(client: imaplib.IMAP4, message_id: str) -> bool:
-    """Is this email in the Sent folder?"""
-    for line in _ok(client.list()):
-        text = line.decode() if isinstance(line, bytes) else ""
-        if r"\sent" in text.lower().split(")")[0]:
-            folder = re.search(r'("(?:[^"\\]|\\.)*"|\S+)$', text)[1]
-            _ok(client.select(folder, readonly=True))
-            return bool(_ok(client.uid("SEARCH", None, "HEADER", "Message-ID",
-                                       f'"{message_id}"'))[0])
-    return False
+    def close(self) -> None:
+        for client, leave in ((self._imap, "logout"), (self._smtp, "quit")):
+            try:
+                if client is not None:
+                    getattr(client, leave)()
+            except (OSError, imaplib.IMAP4.error, smtplib.SMTPException):
+                pass
+
+    def _open_inbox(self) -> int:
+        _ok(self.imap.select("INBOX", readonly=True))
+        return int(self.imap.response("UIDVALIDITY")[1][0])
+
+    def _numbers(self, *search: str) -> list[int]:
+        return sorted(int(n) for n in (_ok(self.imap.uid("SEARCH", None, *search))[0] or b"").split())
+
+    def start(self) -> Position:
+        validity = self._open_inbox()
+        return validity, max(self._numbers("ALL"), default=0)
+
+    def new_messages(self, after: Position) -> Iterator[tuple[Position, bytes | None]]:
+        validity = self._open_inbox()
+        # If the server renumbered the inbox, read it all. Saved replies are skipped later.
+        last = after[1] if after[0] == validity else 0
+        for uid in self._numbers(f"UID {last + 1}:*"):
+            if uid <= last:  # "5:*" also returns the newest message when it is older than 5
+                continue
+            data = _ok(self.imap.uid("FETCH", str(uid), "(BODY.PEEK[])"))
+            yield (validity, uid), next((part[1] for part in data if isinstance(part, tuple)), None)
+
+    def find_sent(self, email: dict) -> str | None:
+        for line in _ok(self.imap.list()):
+            text = line.decode() if isinstance(line, bytes) else ""
+            if r"\sent" in text.lower().split(")")[0]:
+                folder = re.search(r'("(?:[^"\\]|\\.)*"|\S+)$', text)[1]
+                _ok(self.imap.select(folder, readonly=True))
+                if self._numbers("HEADER", "Message-ID", f'"{email["message_id"]}"'):
+                    return email["message_id"]
+        return None
+
+    def send(self, msg: EmailMessage) -> str:
+        try:
+            self.smtp.send_message(msg)
+        except (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError) as error:
+            codes = ([c for c, _ in error.recipients.values()]
+                     if isinstance(error, smtplib.SMTPRecipientsRefused) else [error.smtp_code])
+            if any(c < 500 for c in codes):
+                raise  # "try later"
+            raise Refused("The mail server refused this email") from error
+        return str(msg["Message-ID"])
 
 
 def build(s: Settings, *, to: str, subject: str, body: str, message_id: str,

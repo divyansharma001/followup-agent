@@ -5,7 +5,10 @@ import logging
 import smtplib
 import time
 
-from app import act, db, inbox, intake, outbox, playbook, understand
+import httpx
+
+from app import act, db, inbox, intake, mailbox, outbox, playbook, understand
+from app.composio import GmailError
 from app.config import Settings, get_settings
 
 log = logging.getLogger("worker")
@@ -14,10 +17,15 @@ ONLY_ONE_WORKER = 4207
 
 def run_once(conn, s: Settings, book: playbook.Playbook, reader: act.Reader) -> None:
     """If the inbox cannot be read, this stops here and no email goes out."""
-    replies = inbox.read(conn, s, len(book.steps))
+    with mailbox.connect(s) as mail:
+        _round(conn, s, book, reader, mail)
+
+
+def _round(conn, s: Settings, book: playbook.Playbook, reader: act.Reader, mail: mailbox.Mail) -> None:
+    replies = inbox.read(conn, s, mail, len(book.steps))
     act.handle_replies(conn, reader, len(book.steps))
     act.check_promises(conn, len(book.steps))
-    sent = outbox.send_due(conn, s, book)
+    sent = outbox.send_due(conn, s, mail, book)
     if replies or sent:
         log.info("Replies saved: %s. Emails sent: %s", replies, sent)
 
@@ -34,9 +42,9 @@ def report(problem: str | None = None) -> None:
 
 def explain(error: Exception) -> str:
     """A plain sentence. Never the raw error, which may hold private details."""
-    if isinstance(error, (imaplib.IMAP4.error, smtplib.SMTPAuthenticationError)):
-        return "The mail server refused the agent. Check the email address and app password"
-    if isinstance(error, (OSError, smtplib.SMTPException)):
+    if isinstance(error, mailbox.LoginFailed):
+        return f"The agent cannot use its mail account. {error}"
+    if isinstance(error, (OSError, smtplib.SMTPException, imaplib.IMAP4.error, httpx.HTTPError, GmailError)):
         return "The agent cannot reach the mail server. No emails are going out"
     return "The agent hit an unexpected error. See the worker log"
 
@@ -52,7 +60,8 @@ def main() -> None:
                 db.create_tables(conn)
                 if not conn.execute("SELECT 1 FROM invoices LIMIT 1").fetchone():
                     # Log in first, so business time does not run while mail is broken.
-                    inbox.read(conn, s, len(book.steps))
+                    with mailbox.connect(s) as mail:
+                        inbox.read(conn, s, mail, len(book.steps))
                     log.info("Loaded %s invoices", intake.load(conn, s))
                 while True:
                     run_once(conn, s, book, understand.ask)

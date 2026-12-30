@@ -1,4 +1,4 @@
-# Phase 1: the right action for all 41 replies
+# The right action for all 41 replies
 
 This list says what the agent must do for each sample reply.
 We will test the agent against it later.
@@ -19,8 +19,8 @@ We will test the agent against it later.
 | **Keep chasing** | Anything else | Continue | Only when the steps run out |
 | **Keep chasing + flag** | Customer asks for something only a person can do, or tells us to stop emailing | Continue | Yes, as a request |
 
-The first four come from the README.
-The last one is our own addition. It still follows the README, because chasing continues.
+The first four come from the assignment.
+The last one is our own addition. It still follows the assignment, because chasing continues.
 
 ## The rules
 
@@ -87,6 +87,6 @@ The last one is our own addition. It still follows the README, because chasing c
 |---|---|---|---|
 | 20 | Keep chasing | Promise for next week | Signing a cheque is not paying, and no date is given |
 | 22, 40 | Keep chasing + flag | Stop all emails | A customer must not escape a debt by saying "stop". The playbook ends after three emails anyway, then a person takes over |
-| 25 | Keep chasing + flag | Stop until a person answers | The README says "anything else" continues, and the agent cannot grant extra time |
+| 25 | Keep chasing + flag | Stop until a person answers | The assignment says "anything else" continues, and the agent cannot grant extra time |
 | 26 | Keep chasing | Promise for 31 January | Payment depends on someone else paying first |
 | 32 | Split across the invoices | Ask a person to split it | The amounts match exactly, and a person confirms it anyway |

@@ -7,7 +7,7 @@ from email.message import EmailMessage
 
 import pytest
 
-from app import clock, db, inbox, intake, playbook, worker
+from app import clock, db, inbox, intake, mailbox, playbook, worker
 from app.config import Settings
 from app.understand import Finding, Reading, Unavailable
 
@@ -24,8 +24,13 @@ class World:
         self.answers = {}  # reply text -> what the pretend AI says
         self.asked = []
 
+    def first_look(self):
+        """Remember where the inbox ends, as the worker does before it loads invoices."""
+        with mailbox.connect(self.s) as mail:
+            inbox.read(self.conn, self.s, mail, 3)
+
     def start(self):
-        inbox.read(self.conn, self.s, 3)
+        self.first_look()
         intake.load(self.conn, self.s)
         clock.change(self.conn, paused=True)
         self.tick()

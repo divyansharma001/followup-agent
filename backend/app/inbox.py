@@ -102,22 +102,17 @@ def save(conn, s: Settings, mail: Incoming, total_steps: int) -> str:
     return "handed over" if problem else "saved"
 
 
-def read(conn, s: Settings, total_steps: int) -> int:
+def read(conn, s: Settings, mail: mailbox.Mail, total_steps: int) -> int:
     """Read everything new. Returns how many replies were stored."""
+    place = conn.execute("SELECT * FROM inbox_position").fetchone()
+    if place is None:
+        # First run: mail that was already here is not about our emails.
+        conn.execute("INSERT INTO inbox_position (uid_validity, last_uid) VALUES (%s, %s)", mail.start())
+        return 0
     stored = 0
-    with mailbox.imap(s) as client:
-        validity, newest = mailbox.open_inbox(client)
-        place = conn.execute("SELECT * FROM inbox_position").fetchone()
-        if place is None:
-            # First run: mail that was already here is not about our emails.
-            conn.execute("INSERT INTO inbox_position (uid_validity, last_uid) VALUES (%s, %s)",
-                         (validity, newest))
-            return 0
-        # If the server renumbered the inbox, read it all. Saved replies are skipped.
-        after = place["last_uid"] if place["uid_validity"] == validity else 0
-        for uid, raw in mailbox.new_messages(client, after):
-            with conn.transaction():
+    for position, raw in mail.new_messages((place["uid_validity"], place["last_uid"])):
+        with conn.transaction():
+            if raw is not None:
                 stored += save(conn, s, parse(raw), total_steps) in ("saved", "handed over")
-                conn.execute("UPDATE inbox_position SET uid_validity=%s, last_uid=%s",
-                             (validity, uid))
+            conn.execute("UPDATE inbox_position SET uid_validity=%s, last_uid=%s", position)
     return stored

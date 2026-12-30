@@ -5,7 +5,7 @@ from email.message import EmailMessage
 
 import pytest
 
-from app import clock, inbox, intake, mailbox, outbox
+from app import clock, intake, mailbox, outbox
 
 
 def test_full_cycle_without_a_reply(world):
@@ -133,11 +133,11 @@ def test_crash_while_sending_never_sends_twice(world, monkeypatch, already_sent)
     real = outbox.mark_sent
     crashed = []
 
-    def crash(conn, email, book):
+    def crash(conn, email, real_id, book):
         if not crashed:
             crashed.append(email["invoice_no"])
             raise RuntimeError("power cut")
-        real(conn, email, book)
+        real(conn, email, real_id, book)
 
     monkeypatch.setattr(outbox, "mark_sent", crash)
     if not already_sent:
@@ -145,7 +145,7 @@ def test_crash_while_sending_never_sends_twice(world, monkeypatch, already_sent)
         monkeypatch.setattr(smtplib.SMTP, "send_message", lambda self, msg: None if not crashed else send(self, msg))
     with pytest.raises(RuntimeError):
         world.start()
-    monkeypatch.setattr(mailbox, "was_sent", lambda client, mid: already_sent)
+    monkeypatch.setattr(mailbox.PasswordMail, "find_sent", lambda self, e: e["message_id"] if already_sent else None)
     world.tick()
     number = crashed[0]
     mails = world.customer_inbox(world.last_email(number)["to_email"])
@@ -157,7 +157,7 @@ def test_interrupted_email_is_dropped_if_the_invoice_changed(world, monkeypatch)
     world.start()
     world.conn.execute("UPDATE sent_emails SET status='sending' WHERE invoice_no='INV-108'")
     world.conn.execute("UPDATE invoices SET status='promised', next_action_at=NULL WHERE invoice_no='INV-108'")
-    monkeypatch.setattr(mailbox, "was_sent", lambda client, mid: False)
+    monkeypatch.setattr(mailbox.PasswordMail, "find_sent", lambda self, e: None)
     world.tick()
     assert world.last_email("INV-108")["status"] == "cancelled"
 
@@ -172,13 +172,14 @@ def test_sent_folder_is_found_by_its_flag():
             return "OK", [b"1"]
         def uid(self, *args):
             return "OK", [b"7" if args[-1] == '"<a@b>"' else b""]
-    fake = Fake()
-    assert mailbox.was_sent(fake, "<a@b>") and fake.opened == '"[Gmail]/Sent Mail"'
-    assert not mailbox.was_sent(fake, "<c@d>")
+    mail = mailbox.PasswordMail(None)
+    mail._imap = Fake()
+    assert mail.find_sent({"message_id": "<a@b>"}) and mail._imap.opened == '"[Gmail]/Sent Mail"'
+    assert mail.find_sent({"message_id": "<c@d>"}) is None
 
 
 def test_emails_only_go_to_the_test_inbox(world):
-    inbox.read(world.conn, world.s, 3)
+    world.first_look()
     intake.load(world.conn, world.s)
     world.conn.execute("UPDATE customers SET contact_email='real@company.test' WHERE name='Mehta Logistics'")
     world.tick()

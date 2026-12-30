@@ -1,0 +1,166 @@
+"""The agent on a pretend Composio and Gmail. This Gmail changes every Message-ID we give it."""
+
+import base64
+import json
+import re
+from email import message_from_bytes, policy
+from email.message import EmailMessage
+
+import httpx
+import pytest
+
+from app import clock, composio, mailbox
+from app.config import Settings
+from test_act import promise
+
+
+class PretendGmail:
+    def __init__(self, me):
+        self.me, self.mails, self.history, self.oldest = me, {}, 100, 0
+        self.status, self.lose_answer, self.accounts = None, False, ["acc_1"]
+
+    def add(self, raw, label):
+        self.history += 1
+        key = f"m{len(self.mails) + 1}"
+        self.mails[key] = dict(raw=raw, label=label, at=self.history, msg=message_from_bytes(raw, policy=policy.default))
+        return key
+
+    def __call__(self, request):
+        if request.headers["x-api-key"] != "good":
+            return httpx.Response(401, json={})
+        if request.url.path.endswith("/connected_accounts"):
+            return httpx.Response(200, json={"items": [{"id": i} for i in self.accounts]})
+        ask = json.loads(request.content)
+        assert ask["connected_account_id"] == "acc_1" and ask["endpoint"].startswith(composio.GMAIL)
+        path = ask["endpoint"].removeprefix(composio.GMAIL)
+        status, data = self.answer(ask["method"], path, {p["name"]: p["value"] for p in ask["parameters"]}, ask.get("body"))
+        return httpx.Response(200, json={"status": status, "data": data})
+
+    def answer(self, method, path, q, body):
+        if self.status:
+            return self.status, None
+        if path == "/profile":
+            return 200, {"emailAddress": self.me, "historyId": str(self.history)}
+        if path == "/history":
+            if int(q["startHistoryId"]) < self.oldest:
+                return 404, None
+            new = [dict(id=str(m["at"]), messagesAdded=[{"message": {"id": k, "labelIds": [m["label"]]}}])
+                   for k, m in self.mails.items() if m["at"] > int(q["startHistoryId"])]
+            cut = int(q.get("pageToken", 0))  # one record per page
+            return 200, {"history": new[cut:cut + 1], "historyId": str(self.history)} | (
+                {"nextPageToken": str(cut + 1)} if cut + 1 < len(new) else {})
+        if path == "/messages/send":
+            raw = base64.urlsafe_b64decode(body["raw"])
+            changed = re.sub(rb"(?mi)^Message-ID:\s*<[^>]*>", b"Message-ID: <gmail-%d@mail.gmail.com>" % len(self.mails), raw, count=1)
+            assert changed != raw
+            key = self.add(changed, "SENT")
+            if self.lose_answer:
+                self.lose_answer = False
+                raise httpx.ReadTimeout("lost")
+            return 200, {"id": key}
+        if path == "/messages":
+            if "in:inbox" in q["q"]:
+                return 200, {"messages": [{"id": k} for k, m in reversed(self.mails.items()) if m["label"] == "INBOX"]}
+            if "rfc822msgid" in q["q"]:
+                return 200, {}
+            to, subject = re.search(r'to:(\S+) subject:"([^"]+)"', q["q"]).groups()
+            return 200, {"messages": [{"id": k} for k, m in self.mails.items()
+                                      if m["label"] == "SENT" and m["msg"]["To"] == to and m["msg"]["Subject"] == subject]}
+        mail = self.mails[path.split("/")[-1]]
+        if q["format"] == "raw":
+            return 200, {"raw": base64.urlsafe_b64encode(mail["raw"]).decode().rstrip("=")}
+        return 200, {"sizeEstimate": mail.get("size", len(mail["raw"])),
+                     "payload": {"headers": [{"name": k, "value": str(v)} for k, v in mail["msg"].items()]}}
+
+
+@pytest.fixture
+def gmail(world, monkeypatch):
+    world.s.composio_api_key = "good"
+    pretend = PretendGmail(world.s.agent_email)
+    real = composio.ComposioGmail.__init__
+    monkeypatch.setattr(composio.ComposioGmail, "__init__", lambda self, s: real(self, s, httpx.MockTransport(pretend)))
+    monkeypatch.setattr(composio.ComposioGmail, "account", None)
+    world.deliver = lambda msg: pretend.add(msg.as_bytes(), "INBOX")
+    return pretend
+
+
+def sent(gmail, number):
+    return [m["msg"] for m in gmail.mails.values() if m["label"] == "SENT" and number in m["msg"]["Subject"]]
+
+
+def test_send_reply_and_follow_up(world, gmail):
+    world.start()
+    assert len(gmail.mails) == 43
+    assert world.last_email("INV-101")["message_id"] == str(sent(gmail, "INV-101")[0]["Message-ID"])
+    world.says("By 30 December", promise("INV-101", day="2026-12-30"), to_invoice="INV-101")
+    assert world.one("SELECT matched_by FROM replies")["matched_by"] == "thread"
+    assert world.invoice("INV-101")["status"] == "promised"
+    world.skip(3)
+    assert len(sent(gmail, "INV-101")) == 1 and len(sent(gmail, "INV-102")) == 2
+    assert sent(gmail, "INV-102")[1]["In-Reply-To"] == sent(gmail, "INV-102")[0]["Message-ID"]
+
+
+def test_several_replies_are_each_read_once(world, gmail):
+    world.start()
+    for no in ("INV-101", "INV-103", "INV-106"):
+        world.reply(f"> {no}", to_invoice=no)
+    world.tick()
+    world.tick()
+    assert world.one("SELECT count(*) n FROM replies")["n"] == 3
+
+
+def test_old_history_is_read_again_without_repeats(world, gmail):
+    world.start()
+    world.reply("> one", to_invoice="INV-101")
+    world.tick()
+    world.reply("> two", to_invoice="INV-103")
+    gmail.oldest = gmail.history + 1
+    world.tick()
+    gmail.oldest = 0
+    world.tick()
+    assert world.one("SELECT count(*) n FROM replies")["n"] == 2
+
+
+def test_lost_answer_does_not_send_twice(world, gmail):
+    gmail.lose_answer = True
+    with pytest.raises(httpx.ReadTimeout):
+        world.start()
+    world.tick()
+    assert len(gmail.mails) == 43
+    assert {r["status"] for r in world.conn.execute("SELECT status FROM sent_emails")} == {"sent"}
+
+
+def test_huge_email_goes_to_a_person(world, gmail):
+    world.start()
+    world.reply("Paid, see attached", to_invoice="INV-101")
+    list(gmail.mails.values())[-1]["size"] = 20_000_000
+    world.tick()
+    assert world.items("INV-101") == ["unread_reply"]
+
+
+def test_clear_errors_and_nothing_sent(world, gmail):
+    def problem(text):
+        with pytest.raises(mailbox.LoginFailed, match=text):
+            world.start()
+        assert not gmail.mails
+    world.s.composio_api_key = "bad"
+    problem("refused the key")
+    world.s.composio_api_key = "good"
+    gmail.accounts = []
+    problem("No Gmail account")
+    gmail.accounts = ["a", "b"]
+    problem("several Gmail accounts")
+    gmail.accounts = ["acc_1"]
+    gmail.status = 401
+    problem("Connect the account again")
+    gmail.status, gmail.me = None, "someone@else.test"
+    problem("not AGENT_EMAIL")
+
+
+def test_settings_need_one_way_in_and_two_accounts():
+    good = dict(agent_email="a@g.test", customer_inbox="b@g.test", agent_password="", composio_api_key="k")
+    assert Settings(**good)
+    with pytest.raises(ValueError, match="AGENT_PASSWORD or COMPOSIO_API_KEY"):
+        Settings(**good | {"composio_api_key": ""})
+    with pytest.raises(ValueError, match="two different accounts"):
+        Settings(**good | {"customer_inbox": "a+x@g.test"})

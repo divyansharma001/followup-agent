@@ -81,26 +81,5 @@ Add `--repeat` to ask 3 more times.
 
 We also test whole stories, not only single replies.
 Example: promise, emails stop, date passes, person resumes, next email goes out.
-
-## From the first plan to this app
-
-| First plan, based on Hisaab | Here | Phase |
-|---|---|---|
-| Intake and clean-up | Invoice and email checks | 3 |
-| Input guardrails | Tables above | 3 |
-| Orchestrator | The worker loop | 3 |
-| Scheduler that survives restarts | `invoices.next_action_at` | 3 |
-| No duplicate emails | `sent_emails` rules | 3 |
-| Fast clock | `clock` table | 3 |
-| Memory | Postgres. The AI gets only that customer's invoices, promises and past replies | 4 |
-| Fast path without AI | Delivery failures, automatic replies and empty emails | 3 |
-| AI reads replies | Fixed-form answers | 4 |
-| Output guardrails | Table above | 4 |
-| Decision guardrails | List above | 3 and 4 |
-| Evals | Sets above | Answers in 3, runs in 4 |
-| Audit trail | `activity` table | 3 |
-| Dashboard | The workspace | 5 |
-| Whole-story tests | Tests across all parts | 6 |
-
-Left out on purpose: match scoring, bank maths and global assignment.
-They solve bank matching, which this app does not do.
+One test runs all 41 replies this way until every invoice is paid or closed.
+It checks after every step that no rule was broken.

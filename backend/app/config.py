@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -15,7 +15,12 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://agent:agent@localhost:5432/agent"
 
     agent_email: str
-    agent_password: str
+    # Give one of these: a Gmail app password, or a Composio key.
+    agent_password: str = ""
+    composio_api_key: str = ""
+    # Needed only if Composio has more than one Gmail account connected.
+    composio_account_id: str = ""
+    composio_user_id: str = ""
     customer_inbox: str
 
     smtp_host: str = "smtp.gmail.com"
@@ -58,10 +63,18 @@ class Settings(BaseSettings):
     @classmethod
     def _password(cls, value):
         # Gmail shows app passwords in groups of four with spaces.
-        value = value.replace(" ", "").strip()
-        if not value:
-            raise ValueError("must not be empty")
-        return value
+        return value.replace(" ", "").strip()
+
+    @model_validator(mode="after")
+    def _can_work(self):
+        if not self.agent_password and not self.composio_api_key:
+            raise ValueError("set AGENT_PASSWORD or COMPOSIO_API_KEY")
+        # The agent ignores its own emails, so it would never see these replies.
+        plain = [e.split("@")[0].split("+")[0] + "@" + e.split("@")[1]
+                 for e in (self.agent_email, self.customer_inbox)]
+        if plain[0] == plain[1]:
+            raise ValueError("AGENT_EMAIL and CUSTOMER_INBOX must be two different accounts")
+        return self
 
 
 @lru_cache

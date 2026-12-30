@@ -1,7 +1,5 @@
 """Sends the playbook emails that are due, each one once."""
 
-import logging
-import smtplib
 from datetime import timedelta
 from email.utils import make_msgid
 
@@ -9,8 +7,6 @@ from app import clock, lifecycle, mailbox
 from app.config import Settings
 from app.inbox import plain_address
 from app.playbook import PLACEHOLDER, Playbook, fill, rupees
-
-log = logging.getLogger("outbox")
 
 
 class Blocked(RuntimeError):
@@ -89,75 +85,62 @@ def prepare_next(conn, s: Settings, book: Playbook) -> dict | None | bool:
         return email
 
 
-def mark_sent(conn, email: dict, book: Playbook) -> None:
+def mark_sent(conn, email: dict, real_id: str, book: Playbook) -> None:
+    """`real_id` is what customers reply to. Gmail may change the ID we gave it."""
     step = book.steps[email["step"] - 1]
     with conn.transaction():
-        conn.execute("UPDATE sent_emails SET status='sent' WHERE id=%s", (email["id"],))
+        conn.execute("UPDATE sent_emails SET status='sent', message_id=%s WHERE id=%s", (real_id, email["id"]))
         extra = f", round {email['round']}" if email["round"] > 1 else ""
         lifecycle.log(conn, email["business_at"], f"{step.name} sent",
                       f"Playbook step {step.step}, day {step.day}{extra}",
                       invoice_no=email["invoice_no"])
 
 
-def deliver(conn, s: Settings, book: Playbook, client: smtplib.SMTP, email: dict) -> bool:
+def deliver(conn, s: Settings, book: Playbook, mail: mailbox.Mail, email: dict) -> bool:
     earlier = [r["message_id"] for r in conn.execute(
         "SELECT message_id FROM sent_emails WHERE invoice_no=%s AND status='sent' ORDER BY id",
         (email["invoice_no"],))]
     msg = mailbox.build(s, to=email["to_email"], subject=email["subject"], body=email["body"],
                         message_id=email["message_id"], earlier=earlier)
     try:
-        client.send_message(msg)
-    except (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError) as error:
-        codes = ([c for c, _ in error.recipients.values()]
-                 if isinstance(error, smtplib.SMTPRecipientsRefused) else [error.smtp_code])
-        if any(c < 500 for c in codes):
-            raise  # "try later": the email stays as "sending" and is tried again
+        real_id = mail.send(msg)
+    except mailbox.Refused as why:
         with conn.transaction():
             conn.execute("UPDATE sent_emails SET status='failed' WHERE id=%s", (email["id"],))
-            lifecycle.hand_over(conn, "send_failed", "The mail server refused this email",
-                                clock.now(conn), len(book.steps), invoice_no=email["invoice_no"])
+            lifecycle.hand_over(conn, "send_failed", str(why), clock.now(conn), len(book.steps),
+                                invoice_no=email["invoice_no"])
         return False
-    mark_sent(conn, email, book)
+    mark_sent(conn, email, real_id, book)
     return True
 
 
-def finish_interrupted(conn, s: Settings, book: Playbook) -> list[dict]:
+def finish_interrupted(conn, mail: mailbox.Mail, book: Playbook) -> list[dict]:
     """Emails left as "sending" by a crash. Returns those that still need to go out."""
-    stuck = conn.execute("SELECT * FROM sent_emails WHERE status='sending' ORDER BY id").fetchall()
-    if not stuck:
-        return []
     again = []
-    with mailbox.imap(s) as client:
-        for email in stuck:
-            if mailbox.was_sent(client, email["message_id"]):
-                mark_sent(conn, email, book)
-                continue
-            inv = conn.execute(
-                "SELECT i.status, EXISTS (SELECT 1 FROM replies r WHERE r.status='new'"
-                " AND r.customer_id=i.customer_id) AS unread FROM invoices i WHERE invoice_no=%s",
-                (email["invoice_no"],)).fetchone()
-            if inv["status"] != "chasing":
-                conn.execute("UPDATE sent_emails SET status='cancelled' WHERE id=%s",
-                             (email["id"],))
-            elif not inv["unread"]:
-                again.append(email)
+    for email in conn.execute("SELECT * FROM sent_emails WHERE status='sending' ORDER BY id").fetchall():
+        real_id = mail.find_sent(email)
+        if real_id:
+            mark_sent(conn, email, real_id, book)
+            continue
+        inv = conn.execute(
+            "SELECT i.status, EXISTS (SELECT 1 FROM replies r WHERE r.status='new'"
+            " AND r.customer_id=i.customer_id) AS unread FROM invoices i WHERE invoice_no=%s",
+            (email["invoice_no"],)).fetchone()
+        if inv["status"] != "chasing":
+            conn.execute("UPDATE sent_emails SET status='cancelled' WHERE id=%s", (email["id"],))
+        elif not inv["unread"]:
+            again.append(email)
     return again
 
 
-def send_due(conn, s: Settings, book: Playbook) -> int:
+def send_due(conn, s: Settings, mail: mailbox.Mail, book: Playbook) -> int:
     count = 0
-    waiting = finish_interrupted(conn, s, book)
-    due = conn.execute("SELECT 1 FROM invoices WHERE next_action_at <= %s LIMIT 1",
-                       (clock.now(conn),)).fetchone()
-    if not waiting and not due:
-        return 0
-    with mailbox.smtp(s) as client:
-        for email in waiting:
-            count += deliver(conn, s, book, client, email)
-        for _ in range(s.max_emails_per_round):
-            email = prepare_next(conn, s, book)
-            if email is None:
-                break
-            if email is not True:
-                count += deliver(conn, s, book, client, email)
+    for email in finish_interrupted(conn, mail, book):
+        count += deliver(conn, s, book, mail, email)
+    for _ in range(s.max_emails_per_round):
+        email = prepare_next(conn, s, book)
+        if email is None:
+            break
+        if email is not True:
+            count += deliver(conn, s, book, mail, email)
     return count

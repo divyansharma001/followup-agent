@@ -9,7 +9,7 @@ NEEDS_DECISION = {"promise_passed", "no_reply", "no_clear_answer", "unread_reply
 
 def pick_status(*, closed: bool, unpaid_paise: int, open_items: set[str],
                 has_promise: bool) -> str:
-    """The first line that is true wins. See docs/phase-2-design.md."""
+    """The first line that is true wins. See docs/design.md."""
     if closed:
         return "closed"
     if unpaid_paise <= 0:
