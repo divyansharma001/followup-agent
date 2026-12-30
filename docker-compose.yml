@@ -21,6 +21,15 @@ services:
     environment: { DATABASE_URL: "postgresql://agent:agent@db:5432/agent" }
     restart: unless-stopped
 
+  # The workspace: http://localhost:8080. Only this computer can open it, as it has no login.
+  workspace:
+    <<: *backend
+    env_file: .env
+    environment: { DATABASE_URL: "postgresql://agent:agent@db:5432/agent" }
+    command: ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8080"]
+    ports: ["127.0.0.1:${WORKSPACE_PORT:-8080}:8080"]
+    restart: unless-stopped
+
   # Tests use their own database and a fake mail server. They never touch Gmail.
   test-db:
     profiles: [test]

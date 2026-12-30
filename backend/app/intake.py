@@ -8,6 +8,7 @@ from pathlib import Path
 
 from app import clock, lifecycle
 from app.config import ROOT, Settings
+from app.playbook import long_date
 
 COLUMNS = ["customer", "contact_name", "contact_email", "invoice_no",
            "invoice_date", "due_date", "amount_inr"]
@@ -109,5 +110,5 @@ def load(conn, settings: Settings, path: Path = ROOT / "invoices.csv") -> int:
                 " due_date, next_action_at) VALUES (%s, %s, %s, %s, %s, %s)",
                 (r.invoice_no, ids[r.customer], r.amount_paise, r.invoice_date, r.due_date, now))
             lifecycle.log(conn, now, "Chasing started",
-                          f"Invoice was due on {r.due_date} and is unpaid", invoice_no=r.invoice_no)
+                          f"Invoice was due on {long_date(r.due_date)} and is unpaid", invoice_no=r.invoice_no)
     return len(rows)

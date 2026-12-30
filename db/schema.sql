@@ -38,6 +38,13 @@ CREATE TABLE inbox_position (
   last_uid     BIGINT NOT NULL
 );
 
+-- One row. The workspace shows it, so a stopped agent is never a surprise.
+CREATE TABLE agent_health (
+  id       INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  seen_at  TIMESTAMPTZ NOT NULL,
+  problem  TEXT
+);
+
 CREATE TABLE customers (
   id             INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   name           TEXT NOT NULL UNIQUE,
@@ -97,7 +104,7 @@ CREATE TABLE replies (
   status        TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'done', 'failed')),
   attempts      INT NOT NULL DEFAULT 0,
   retry_at      TIMESTAMPTZ,            -- real time of the next AI try
-  matched_by    TEXT CHECK (matched_by IN ('thread', 'invoice_no', 'sender')),
+  matched_by    TEXT CHECK (matched_by IN ('thread', 'invoice_no', 'sender', 'person')),
   ai_output     JSONB,                  -- exactly what the AI returned
   business_at   TIMESTAMPTZ NOT NULL,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -131,6 +138,8 @@ CREATE TABLE promises (
   reply_id      INT NOT NULL REFERENCES replies,
   amount_paise  BIGINT NOT NULL CHECK (amount_paise > 0),
   promised_date DATE NOT NULL,
+  -- What should still be unpaid once this promise is kept.
+  unpaid_after_paise BIGINT NOT NULL CHECK (unpaid_after_paise >= 0),
   status        TEXT NOT NULL DEFAULT 'active'
                 CHECK (status IN ('active', 'kept', 'passed', 'replaced', 'cancelled'))
 );

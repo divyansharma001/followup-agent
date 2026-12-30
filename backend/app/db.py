@@ -12,7 +12,9 @@ def connect() -> psycopg.Connection:
 
 
 def create_tables(conn: psycopg.Connection) -> None:
-    if conn.execute("SELECT to_regclass('invoices') AS t").fetchone()["t"]:
-        return
     with conn.transaction():
+        # The worker and the workspace may start at the same moment.
+        conn.execute("SELECT pg_advisory_xact_lock(4208)")
+        if conn.execute("SELECT to_regclass('invoices') AS t").fetchone()["t"]:
+            return
         conn.execute((ROOT / "db" / "schema.sql").read_text())

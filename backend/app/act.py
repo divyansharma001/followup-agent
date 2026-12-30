@@ -72,14 +72,17 @@ def _apply(conn, reply: dict, decisions: list[Decision], now: datetime, steps: i
         if promises:
             conn.execute("UPDATE promises SET status='replaced' WHERE invoice_no=%s AND status='active'",
                          (number,))
-        for d in promises:
-            conn.execute("INSERT INTO promises (invoice_no, reply_id, amount_paise, promised_date)"
-                         " VALUES (%s,%s,%s,%s)", (number, reply["id"], d.amount_paise, d.promised_date))
+        left = lifecycle.unpaid(conn, number) - sum(d.amount_paise for d in mine if d.action == "says_paid")
+        for d in sorted(promises, key=lambda d: d.promised_date):
+            left -= d.amount_paise
+            conn.execute("INSERT INTO promises (invoice_no, reply_id, amount_paise, promised_date,"
+                         " unpaid_after_paise) VALUES (%s,%s,%s,%s,%s)",
+                         (number, reply["id"], d.amount_paise, d.promised_date, left))
             note("Promise recorded", f"Customer will pay Rs {rupees(d.amount_paise)} by"
                                      f" {long_date(d.promised_date)}")
         for d in mine:
             if d.action == "says_paid":
-                ask_person("says_paid", f"Customer says Rs {rupees(d.amount_paise)} is paid. {d.reason}")
+                ask_person("says_paid", f"Customer says Rs {rupees(d.amount_paise)} is paid")
             elif d.action == "dispute":
                 ask_person("dispute", d.reason)
             elif d.action == "request":
@@ -94,7 +97,7 @@ def _apply(conn, reply: dict, decisions: list[Decision], now: datetime, steps: i
         before = inv["status"]
         after = lifecycle.update_status(conn, number, now, steps)
         if before == "chasing" and after != "chasing":
-            note("Chasing stopped", f"Status is now {after.replace('_', ' ')}")
+            note("Chasing stopped", f"Status is now {lifecycle.IN_WORDS.get(after, after)}")
 
 
 def _give_to_person(conn, reply: dict, why: str, now: datetime, steps: int) -> None:

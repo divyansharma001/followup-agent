@@ -166,6 +166,21 @@ The text can add other invoices of the same customer, as in "all three invoices"
 | All invoices with status | `invoices.status` |
 | Activity with reasons | `activity`, the database requires a reason |
 
+## What a person can do
+
+| Why it is there | Choices |
+|---|---|
+| Says paid | Confirm received (full or part, with TDS), or not received |
+| Dispute | Mark resolved, or close with a note |
+| Promise date passed, no reply, no clear answer | Resume chasing, or close with a note |
+| Agent could not read the reply | Record a promise, resume, or close with a note |
+| Email could not be delivered | Give a new address and resume, or close with a note |
+| Request | Mark as done, and change the contact email if needed |
+| Reply with no matching invoice | Choose the invoice, then the agent reads the reply, or dismiss it |
+
+- The server checks every choice, so a wrong button or an old page cannot break a rule.
+- The workspace has no login, so it only opens on the computer that runs it.
+
 ## Known limit
 
 - If a dispute ends in a credit note, this version does not lower the invoice amount.

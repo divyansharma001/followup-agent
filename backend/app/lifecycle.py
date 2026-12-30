@@ -3,6 +3,7 @@
 from datetime import datetime
 
 WAITING, DISPUTED = "says_paid", "dispute"
+IN_WORDS = {"waiting_confirmation": "waiting for confirmation", "needs_decision": "needs a decision"}
 NEEDS_DECISION = {"promise_passed", "no_reply", "no_clear_answer", "unread_reply", "send_failed"}
 
 
