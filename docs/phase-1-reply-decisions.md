@@ -9,7 +9,7 @@ We will test the agent against it later.
 - Every reply arrives on Tuesday 22 December 2026.
 - Why 22 December: reply 5 says "paid yesterday", and its UTR number appears to contain the date 20261221.
 
-## The six actions
+## The five actions
 
 | Action | When | Emails | Goes to a person? |
 |---|---|---|---|
@@ -17,11 +17,10 @@ We will test the agent against it later.
 | **Dispute** | Customer says something is wrong with the invoice or goods | Stop | Yes |
 | **Says paid** | Customer says money was sent or settled | Stop | Yes, to confirm |
 | **Keep chasing** | Anything else | Continue | Only when the steps run out |
-| **Keep chasing + flag** | Customer asks for something only a person can do | Continue | Yes, as a request |
-| **Stop contact** | Customer tells us to stop emailing | Stop for that address | Yes |
+| **Keep chasing + flag** | Customer asks for something only a person can do, or tells us to stop emailing | Continue | Yes, as a request |
 
 The first four come from the README.
-The last two are our own additions.
+The last one is our own addition. It still follows the README, because chasing continues.
 
 ## The rules
 
@@ -33,7 +32,8 @@ The last two are our own additions.
 6. A dispute stays open until a person resolves it, even if the customer later says they paid.
 7. An automatic reply does not count as the customer replying.
 8. The agent never changes a contact email by itself.
-9. If a promised date is already past when the reply arrives, send the invoice to a person straight away.
+9. Asking us to stop emailing does not stop the chasing. The money is still owed.
+10. If a promised date is already past when the reply arrives, send the invoice to a person straight away.
 
 ## All 41 replies
 
@@ -60,7 +60,7 @@ The last two are our own additions.
 | 19 | INV-119 | Says paid | Rs 40,670 on 15 Dec 2026, plus Rs 830 TDS. The 2% maths is exact |
 | 20 | INV-120 | Keep chasing | Cheque to be signed next week, no payment date |
 | 21 | INV-121 | Says paid + promise | Says Rs 2,00,000 paid on 22 Dec 2026. Rs 1,70,900 by 31 Dec 2026 |
-| 22 | INV-122 | Stop contact | May be the wrong person |
+| 22 | INV-122 | Keep chasing + flag | Asks us to stop. May be the wrong person, so a person checks the contact |
 | 23 | INV-123 | Dispute | Ordered 500 units, got 460 |
 | 24 | INV-124 | Says paid | Should arrive in 2-3 working days, so check by 25 Dec 2026 |
 | 25 | INV-125 | Keep chasing + flag | Asks for 15 more days, a person must decide |
@@ -78,7 +78,7 @@ The last two are our own additions.
 | 37 | INV-139 | Dispute | Freight should not have been charged |
 | 38 | INV-140 | Promise | Rs 2,93,330 by 27 Dec 2026 |
 | 39 | INV-141 | Says paid | Full amount, no proof given |
-| 40 | INV-142 | Stop contact | "Unsubscribe" |
+| 40 | INV-142 | Keep chasing + flag | "Unsubscribe". The invoice is still owed |
 | 41 | INV-143 | Promise x 2 | Rs 50,000 by 28 Dec 2026, Rs 36,610 by 10 Jan 2027 |
 
 ## Close calls
@@ -86,13 +86,7 @@ The last two are our own additions.
 | Reply | What we chose | The other choice | Why |
 |---|---|---|---|
 | 20 | Keep chasing | Promise for next week | Signing a cheque is not paying, and no date is given |
-| 22, 40 | Stop contact | Keep chasing, as the README says | Emailing someone who said stop is bad for the company |
+| 22, 40 | Keep chasing + flag | Stop all emails | A customer must not escape a debt by saying "stop". The playbook ends after three emails anyway, then a person takes over |
 | 25 | Keep chasing + flag | Stop until a person answers | The README says "anything else" continues, and the agent cannot grant extra time |
 | 26 | Keep chasing | Promise for 31 January | Payment depends on someone else paying first |
 | 32 | Split across the invoices | Ask a person to split it | The amounts match exactly, and a person confirms it anyway |
-
-## What "stop contact" does to other invoices
-
-- It blocks the email address, so it covers all invoices of that customer.
-- Invoices still being chased go to a person.
-- Promises stay tracked. For example, INV-143 keeps its two dates after "Unsubscribe" on INV-142.
