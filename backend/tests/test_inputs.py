@@ -97,9 +97,9 @@ def test_status_order(facts, status):
 def test_answer_keys_agree_with_the_given_files():
     amounts = {r["invoice_no"]: int(r["amount_inr"]) for r in csv.DictReader((ROOT / "invoices.csv").open())}
     samples = json.loads((ROOT / "evals/sample_replies.json").read_text())
-    held_out = json.loads((ROOT / "evals/held_out.json").read_text())
+    held_out = [c for name in ("held_out", "held_out_2") for c in json.loads((ROOT / f"evals/{name}.json").read_text())]
     given = [t.strip() for t in re.findall(r"^\s*> (.*)$", (ROOT / "sample_replies.md").read_text(), re.M)]
-    assert [c["text"] for c in samples] == given and len(held_out) == 16
+    assert [c["text"] for c in samples] == given and len(held_out) == 32
     assert not {c["text"] for c in held_out} & set(given)
     for case in samples + held_out:
         totals = {}

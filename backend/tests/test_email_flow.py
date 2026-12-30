@@ -101,10 +101,10 @@ def test_empty_long_and_bounced_emails_go_to_a_person(world):
 
 def test_real_reply_and_automatic_reply_end_differently(world):
     world.start()
-    world.reply("Noted", to_invoice="INV-118")
+    world.says("Noted", dict(invoice_nos=["INV-118"], action="other"), to_invoice="INV-118")
     world.reply("Away until 2 Jan", to_invoice="INV-108", headers={"Auto-Submitted": "auto-replied"})
     world.tick()
-    world.conn.execute("UPDATE replies SET status='done'")  # the AI step does this in the next phase
+    assert len(world.asked) == 1  # the automatic reply never reaches the AI
     world.skip(3)
     assert "We have not yet received payment.\n" in world.last_email("INV-118")["body"]
     assert "payment or a response" in world.last_email("INV-108")["body"]

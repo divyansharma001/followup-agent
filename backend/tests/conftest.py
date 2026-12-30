@@ -9,6 +9,7 @@ import pytest
 
 from app import clock, db, inbox, intake, playbook, worker
 from app.config import Settings
+from app.understand import Finding, Reading, Unavailable
 
 
 class World:
@@ -20,6 +21,8 @@ class World:
         self.s = Settings(agent_email=f"agent{run}@test.local", customer_inbox=f"buyer{run}@test.local",
                           business_start="2026-12-21T09:00:00+05:30", max_emails_per_round=100)
         self.book = playbook.load()
+        self.answers = {}  # reply text -> what the pretend AI says
+        self.asked = []
 
     def start(self):
         inbox.read(self.conn, self.s, 3)
@@ -27,8 +30,22 @@ class World:
         clock.change(self.conn, paused=True)
         self.tick()
 
+    def ai(self, context):
+        self.asked.append(context)
+        if context.text not in self.answers:
+            raise Unavailable("no answer")
+        return self.answers[context.text]
+
+    def says(self, text, *findings, unsure=False, automatic=False, **reply):
+        """The customer sends `text`, and the AI reads it as `findings`."""
+        self.answers[text] = Reading(unsure=unsure, automatic=automatic, findings=[
+            Finding(**dict(quote=text, amount_rupees=None, promised_date=None, reason="because") | f)
+            for f in findings])
+        self.reply(text, **reply)
+        self.tick()
+
     def tick(self):
-        worker.run_once(self.conn, self.s, self.book)
+        worker.run_once(self.conn, self.s, self.book, self.ai)
 
     def skip(self, days):
         clock.change(self.conn, skip_days=days)
@@ -84,7 +101,7 @@ def conn():
             break
         except Exception:
             time.sleep(1)
-    assert c.info.dbname == "agent_test", "tests must never touch the real database"
+    assert c.info.dbname.endswith("_test"), "tests must never touch the real database"
     c.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
     db.create_tables(c)
     yield c

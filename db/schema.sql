@@ -96,6 +96,7 @@ CREATE TABLE replies (
   automatic     BOOLEAN NOT NULL DEFAULT false,
   status        TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'done', 'failed')),
   attempts      INT NOT NULL DEFAULT 0,
+  retry_at      TIMESTAMPTZ,            -- real time of the next AI try
   matched_by    TEXT CHECK (matched_by IN ('thread', 'invoice_no', 'sender')),
   ai_output     JSONB,                  -- exactly what the AI returned
   business_at   TIMESTAMPTZ NOT NULL,

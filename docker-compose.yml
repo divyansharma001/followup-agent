@@ -53,7 +53,16 @@ services:
       AGENT_EMAIL: agent@test.local
       AGENT_PASSWORD: x
       CUSTOMER_INBOX: buyer@test.local
+      LLM_API_KEY: not-used-in-tests
     command: ["pytest", "-q", "backend/tests"]
+
+  # Scores the AI on the replies in evals/. Needs only the LLM_ settings.
+  evals:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    profiles: [evals]
+    env_file: .env
+    entrypoint: ["python", "-m", "app.evals"]
+    command: ["sample"]
 
 volumes:
   db_data:

@@ -26,7 +26,12 @@ An eval is a test that measures how often the AI reads a reply correctly.
 | The quote is really in the reply | A person |
 | Every invoice belongs to this customer | A person |
 | Amounts are above zero and not more than the unpaid amount | A person |
-| A promise has a date that is not in the past | A person |
+| A promise has a date | Not a promise, so chasing continues |
+| The promised date is not in the past, and not more than 180 days away | A person |
+| The promised date fits the words in the reply, or a date promised earlier | A person |
+| Any stated amount is really written in the reply | A person |
+| One amount for several invoices adds up exactly, in only one way | A person |
+| An invoice outside the email thread is named, or the customer says "both", "all" or similar | That invoice is left alone |
 | The AI says it is unsure | A person |
 
 ## Guardrails on the decision (business rules)
@@ -45,7 +50,8 @@ An eval is a test that measures how often the AI reads a reply correctly.
 | Set | Size | Purpose |
 |---|---|---|
 | [sample_replies.json](../evals/sample_replies.json) | 41 | ProcWing's replies, with our answers |
-| [held_out.json](../evals/held_out.json) | 16 | Our own replies, written before the AI prompt, and not used to tune it |
+| [held_out.json](../evals/held_out.json) | 16 | Our own replies, written before the AI prompt |
+| [held_out_2.json](../evals/held_out_2.json) | 16 | Fresh replies, written after the first held-out set found a problem |
 
 | Measure | Goal |
 |---|---|
@@ -54,6 +60,24 @@ An eval is a test that measures how often the AI reads a reply correctly.
 | Right amount and right date | Measured separately |
 | Same answer when asked 3 times | Measured, because AI answers can change |
 | Unsure cases sent to a person | Measured, so the AI is not rewarded for guessing |
+
+### Results, 31 December 2026
+
+| Set | GPT-4o-mini | GPT-4.1-mini (used) |
+|---|---|---|
+| 41 given replies | 40 right, 0 harmful | 41 right, 0 harmful |
+| Held-out set 1 (16) | 13 right, 1 harmful | 16 right, 0 harmful |
+| Held-out set 2 (16) | 15 right, 1 harmful | 16 right, 0 harmful |
+| Same answer 3 times, all sets | 67 of 73 | 73 of 73 |
+
+- Both columns use the same prompt and the same code checks.
+- On its very first run, held-out set 1 scored 14 of 16 on GPT-4o-mini, with 1 harmful mistake. The AI had made up a date.
+- That led to the check that a promised date must fit the customer's words. We then wrote set 2, so the fix was tested on fresh replies.
+- The prompt was written while looking at the 41 given replies, so the held-out sets are the fairer test.
+- 73 replies is a small test. A new kind of reply can still be read wrongly, which is why money and disputes always go to a person.
+
+Run them with `docker compose --profile evals run --rm evals sample`, or `held_out`, or `held_out_2`.
+Add `--repeat` to ask 3 more times.
 
 We also test whole stories, not only single replies.
 Example: promise, emails stop, date passes, person resumes, next email goes out.

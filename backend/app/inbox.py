@@ -67,7 +67,7 @@ def save(conn, s: Settings, mail: Incoming, total_steps: int) -> str:
         return "seen before"
     invoice, how = match(conn, mail)
     if invoice is None and (mail.bounced or not is_ours_to_read(conn, mail)):
-        log.info("Ignored an email that is not about an invoice: %r", mail.subject)
+        log.info("Ignored an email that is not about an invoice")
         return "ignored"
 
     now = clock.now(conn)
