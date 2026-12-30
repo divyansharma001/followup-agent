@@ -17,6 +17,7 @@ CREATE TYPE attention_type AS ENUM (
   'no_reply',         -- playbook ended, customer never replied
   'no_clear_answer',  -- playbook ended, customer replied but settled nothing
   'unread_reply',     -- the agent could not read the reply safely
+  'send_failed',      -- the email could not be delivered
   'request',          -- a person must do something, chasing continues
   'unmatched_reply'   -- the agent could not tell which invoice it is about
 );
@@ -28,6 +29,13 @@ CREATE TABLE clock (
   business_anchor  TIMESTAMPTZ NOT NULL,
   seconds_per_day  INT NOT NULL CHECK (seconds_per_day > 0),
   paused           BOOLEAN NOT NULL DEFAULT false
+);
+
+-- One row. How far into the agent's inbox we have read.
+CREATE TABLE inbox_position (
+  id           INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  uid_validity BIGINT NOT NULL,
+  last_uid     BIGINT NOT NULL
 );
 
 CREATE TABLE customers (
@@ -67,7 +75,8 @@ CREATE TABLE sent_emails (
   subject       TEXT NOT NULL,
   body          TEXT NOT NULL,
   -- 'sending' is saved before we contact Gmail.
-  status        TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'failed')),
+  -- 'cancelled' means the invoice changed before a retry.
+  status        TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'failed', 'cancelled')),
   business_at   TIMESTAMPTZ NOT NULL,
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   -- The same email can never be recorded twice.
@@ -83,6 +92,7 @@ CREATE TABLE replies (
   subject       TEXT NOT NULL,
   body          TEXT NOT NULL,          -- full original text
   new_text      TEXT NOT NULL,          -- without the quoted older emails
+  attachments   TEXT[] NOT NULL DEFAULT '{}',  -- file names only
   automatic     BOOLEAN NOT NULL DEFAULT false,
   status        TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'done', 'failed')),
   attempts      INT NOT NULL DEFAULT 0,
@@ -92,6 +102,14 @@ CREATE TABLE replies (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX ON replies (status) WHERE status = 'new';
+
+-- Which invoice a reply was matched to, before the AI reads it.
+CREATE TABLE reply_invoices (
+  reply_id      INT NOT NULL REFERENCES replies,
+  invoice_no    TEXT NOT NULL REFERENCES invoices,
+  PRIMARY KEY (reply_id, invoice_no)
+);
+CREATE INDEX ON reply_invoices (invoice_no);
 
 -- What each reply means for each invoice. One reply can have many rows.
 CREATE TABLE reply_actions (

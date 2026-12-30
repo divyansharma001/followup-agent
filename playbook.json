@@ -12,7 +12,8 @@
       "name": "Follow-up",
       "day": 3,
       "subject": "Following up: {invoice_no}",
-      "body": "Dear {contact_name},\n\nFollowing up on invoice {invoice_no} for Rs {amount_inr}, which was due on {due_date}. We have not yet received payment or a response.\n\nPlease let us know when we can expect payment, or if there is any issue with the invoice.\n\nRegards,\nAccounts Receivable"
+      "body": "Dear {contact_name},\n\nFollowing up on invoice {invoice_no} for Rs {amount_inr}, which was due on {due_date}. We have not yet received payment or a response.\n\nPlease let us know when we can expect payment, or if there is any issue with the invoice.\n\nRegards,\nAccounts Receivable",
+      "body_if_replied": "Dear {contact_name},\n\nFollowing up on invoice {invoice_no} for Rs {amount_inr}, which was due on {due_date}. We have not yet received payment.\n\nPlease let us know when we can expect payment, or if there is any issue with the invoice.\n\nRegards,\nAccounts Receivable"
     },
     {
       "step": 3,

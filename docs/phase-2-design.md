@@ -91,7 +91,7 @@ One function looks at the facts and picks the first line that is true:
 2. Confirmed money covers the full amount: **Paid**.
 3. An open "says paid" item: **Waiting for confirmation**.
 4. An open dispute: **Disputed**.
-5. An open "promise passed", "no reply", "no clear answer" or "unread reply" item: **Needs a decision**.
+5. An open "promise passed", "no reply", "no clear answer", "unread reply" or "send failed" item: **Needs a decision**.
 6. An active promise: **Promised**.
 7. Otherwise: **Chasing**.
 
@@ -134,11 +134,14 @@ If a person says the money did not arrive, it goes back to "Disputed", because t
 | Customer writes instructions to the AI | The AI can only fill in a fixed form, and code decides |
 | Two changes to one invoice at once | The invoice row is locked during each change |
 
+The full list of checks is in [guardrails-and-evals.md](guardrails-and-evals.md).
+
 ## Matching a reply
 
 1. By email thread: the reply points to the ID of an email we sent.
 2. By an invoice number in the subject or text.
 3. By sender, if that address belongs to one customer with one open invoice.
+   Rule 2 also needs the sender to be that customer.
 4. Otherwise it goes to a person as "unmatched reply".
 
 The text can add other invoices of the same customer, as in "all three invoices".
