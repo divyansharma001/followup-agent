@@ -16,6 +16,9 @@ def main() -> None:
     args = parser.parse_args()
 
     with db.connect() as conn:
+        has_tables = conn.execute("SELECT to_regclass('clock') AS t").fetchone()["t"]
+        if not has_tables or not conn.execute("SELECT 1 FROM clock").fetchone():
+            parser.exit(1, "The agent has not loaded the invoices yet. Open the workspace to see why.\n")
         if args.command in ("pause", "resume"):
             clock.change(conn, paused=args.command == "pause")
         elif args.command == "skip":
