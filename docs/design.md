@@ -183,6 +183,16 @@ The text can add other invoices of the same customer, as in "all three invoices"
 - The server checks every choice, so a wrong button or an old page cannot break a rule.
 - The workspace has no login, so it only opens on the computer that runs it.
 
+## Set up and Settings
+
+- The agent does nothing until a person presses Start.
+- Each connection is tried for real before it is saved: a Gmail sign-in, and one easy reply for the AI to read.
+- Start checks them all again, then loads the invoices and starts the clock in one step. If anything fails, nothing is loaded.
+- Saved values are in the `settings` table, and win over `.env`.
+- The worker reads them again each round, so a change works within seconds.
+- A new agent account is read from its own end, so old mail in it is not taken for replies.
+- A new test inbox moves every customer to it.
+
 ## Known limit
 
 - If a dispute ends in a credit note, this version does not lower the invoice amount.

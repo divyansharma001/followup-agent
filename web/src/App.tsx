@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Activity } from "./Activity";
-import { type AppState, post, useLive } from "./api";
+import { type AppState, useLive } from "./api";
 import { Attention } from "./Attention";
 import { Invoice } from "./Invoice";
 import { Invoices } from "./Invoices";
-import { Button, Empty, Icon, Loading, Problem } from "./ui";
-import { day, time } from "./words";
+import { Settings } from "./Settings";
+import { Setup } from "./Setup";
+import { Empty, Loading } from "./ui";
+import { moment, shortDay } from "./words";
 
 function useRoute() {
   const read = () => location.hash.replace(/^#\/?/, "").split("/");
@@ -18,74 +20,85 @@ function useRoute() {
   return route;
 }
 
+const PAGES = [
+  { id: "attention", label: "Needs attention" },
+  { id: "invoices", label: "All invoices" },
+  { id: "activity", label: "Activity" },
+  { id: "settings", label: "Settings" },
+];
+
 export function App() {
-  const [page, id] = useRoute();
-  const { data: state, error, refresh } = useLive<AppState>("/state", 2000);
-  const tab = page === "invoices" || page === "activity" ? page : "attention";
+  // Google sends the person back here in a new tab.
+  const back = new URLSearchParams(location.search);
+  return back.get("gmail") === "done" ? <BackFromGoogle status={back.get("status")} /> : <Workspace />;
+}
 
-  const tabs = [
-    { id: "attention", label: "Needs attention", count: state?.attention },
-    { id: "invoices", label: "All invoices" },
-    { id: "activity", label: "Activity" },
-  ];
-
+function BackFromGoogle({ status }: { status: string | null }) {
+  const failed = status && status !== "success";
   return (
-    <>
-      <header className="top">
-        <div className="top-in">
-          <a className="brand" href="#/attention">
-            <svg viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" /><path d="M7 9.5h14V19H7zM7.5 10l6.5 5 6.5-5" /></svg>
-            Follow-up agent
-          </a>
-          <nav aria-label="Pages">
-            {tabs.map((t) => (
-              <a key={t.id} href={`#/${t.id}`} aria-current={tab === t.id ? "page" : undefined}>
-                {t.label}{!!t.count && <span className="count">{t.count}</span>}
-              </a>
-            ))}
-          </nav>
-          {state?.loaded && <Clock state={state} onChange={refresh} />}
-        </div>
-      </header>
-
-      {error && <div className="banner" role="alert">{error}</div>}
-      {!error && state?.agent === "problem" && <div className="banner" role="alert">{state.problem}.</div>}
-      {!error && state?.agent === "stopped" && (
-        <div className="banner" role="alert">The agent has stopped. No emails are being sent or read. Start the worker again.</div>
-      )}
-
-      <main>
-        {!state ? <Loading />
-          : !state.loaded ? <Empty title="The agent is starting">Invoices appear here once it has signed in to the mail account.</Empty>
-          : page === "invoices" && id ? <Invoice key={id} number={decodeURIComponent(id)} />
-          : tab === "invoices" ? <Invoices />
-          : tab === "activity" ? <Activity />
-          : <Attention now={state.now!} openId={Number(id) || null} onChange={refresh} />}
-      </main>
-    </>
+    <main className="alone">
+      <Logo />
+      <h1>{failed ? "Gmail is not connected" : "You are signed in"}</h1>
+      <p className="muted">{failed ? "The sign-in did not finish. Close this tab and try again." : "Close this tab and go back to the agent."}</p>
+    </main>
   );
 }
 
-function Clock({ state, onChange }: { state: AppState; onChange: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const change = async (body: object) => {
-    setBusy(true);
-    setError(null);
-    try { await post("/clock", body); onChange(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
-  };
-  const speed = state.seconds_per_day === 86400 ? "Real time" : `1 day = ${state.seconds_per_day} sec`;
+const Logo = () => (
+  <svg className="logo" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" /><path d="M7 9.5h14V19H7zM7.5 10l6.5 5 6.5-5" /></svg>
+);
+
+function Workspace() {
+  const [page, id] = useRoute();
+  const { data: state, error, refresh } = useLive<AppState>("/state", 2000);
+  const tab = !state?.loaded ? "setup" : PAGES.some((p) => p.id === page) ? page! : "attention";
+  const pages = state?.loaded ? PAGES : state ? [{ id: "setup", label: "Set up" }] : [];
+
+  const trouble = error
+    ?? (state?.agent === "stopped" ? "The agent has stopped. No emails are being sent or read. Start the worker again."
+      : state?.agent === "problem" ? `${state.problem}.` : null);
+
   return (
-    <div className="clock">
-      <div className="clock-face">
-        <strong>{day(state.now!)}</strong> <span>{time(state.now!)}</span>
-        <small>{state.paused ? "Paused" : speed}</small>
+    <div className="shell">
+      <header className="side">
+        <a className="brand" href={`#/${tab}`}><Logo />Follow-up agent</a>
+        <nav aria-label="Pages">
+          {pages.map((p) => (
+            <a key={p.id} href={`#/${p.id}`} aria-current={tab === p.id ? "page" : undefined}>
+              {p.label}{p.id === "attention" && !!state?.attention && <span className="badge">{state.attention}</span>}
+            </a>
+          ))}
+        </nav>
+        {state && <Status state={state} />}
+      </header>
+      <div className="page">
+        {trouble && <div className="banner" role="alert">{trouble}{state?.loaded && state.agent === "problem" && !error && <> <a href="#/settings">Open settings</a></>}</div>}
+        <main>
+          {!state ? <Loading />
+            : tab === "setup" ? <Setup onStart={async () => { await refresh(); location.hash = "#/attention"; }} />
+            : tab === "invoices" ? (id ? <Invoice key={id} number={decodeURIComponent(id)} /> : <Invoices />)
+            : tab === "activity" ? <Activity />
+            : tab === "settings" ? <Settings state={state} onChange={refresh} />
+            : state.now ? <Attention state={state} now={state.now} openId={Number(id) || null} onChange={refresh} />
+            : <Empty title="One moment">The invoices are loading.</Empty>}
+        </main>
       </div>
-      <Button kind="plain" disabled={busy} onClick={() => change({ paused: !state.paused })}>
-        <Icon name={state.paused ? "play" : "pause"} />{state.paused ? "Start" : "Pause"}
-      </Button>
-      <Button kind="plain" disabled={busy} onClick={() => change({ skip_days: 1 })}><Icon name="skip" />Skip a day</Button>
-      {error && <Problem>{error}</Problem>}
+    </div>
+  );
+}
+
+function Status({ state }: { state: AppState }) {
+  if (!state.loaded) return <div className="status"><strong>Not started</strong><span>No emails sent</span></div>;
+  const bad = state.agent === "stopped" || state.agent === "problem";
+  const next = !state.next_email_at ? "No emails planned"
+    : state.next_email_at <= state.now! ? "Sending emails now" : `Next email ${shortDay(state.next_email_at)}`;
+  return (
+    <div className="status">
+      <strong><i className={bad ? "dot dot-bad" : state.paused ? "dot dot-wait" : "dot"} />
+        {bad ? "Agent needs help" : state.agent === "starting" ? "Agent is starting" : state.paused ? "Clock is paused" : "Agent is running"}</strong>
+      <span className="status-mail" title={state.agent_email}>{state.agent_email}</span>
+      <span>{moment(state.now!)}</span>
+      <span>{next}</span>
     </div>
   );
 }

@@ -35,7 +35,7 @@ export function Invoices() {
     <>
       <div className="page-head">
         <h1>All invoices</h1>
-        <p className="muted">{rows.length} {rows.length === 1 ? "invoice" : "invoices"}, {money(total)} still owed</p>
+        <p className="lead">{rows.length} {rows.length === 1 ? "invoice" : "invoices"}, {money(total)} still owed</p>
       </div>
       {error && <Problem>{error}</Problem>}
       <div className="tools">

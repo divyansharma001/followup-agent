@@ -1,11 +1,11 @@
-"""All settings. Each one comes from the environment."""
+"""All settings. They come from .env, and the workspace can change most of them (see setup.py)."""
 
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,14 +14,21 @@ ROOT = Path(__file__).resolve().parents[2]
 class Settings(BaseSettings):
     database_url: str = "postgresql://agent:agent@localhost:5432/agent"
 
-    agent_email: str
-    # Give one of these: a Gmail app password, or a Composio key.
+    # Empty means "not set yet". The Set up page asks for it.
+    agent_email: str = ""
+    # One of these: a Gmail app password, or a Composio key.
     agent_password: str = ""
     composio_api_key: str = ""
     # Needed only if Composio has more than one Gmail account connected.
     composio_account_id: str = ""
     composio_user_id: str = ""
-    customer_inbox: str
+    # Plays all the customers.
+    customer_inbox: str = ""
+
+    # Any service that speaks the OpenAI format works, such as OpenRouter.
+    llm_api_key: str = ""
+    llm_base_url: str = ""
+    llm_model: str = "openai/gpt-4.1-mini"
 
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 465
@@ -30,7 +37,8 @@ class Settings(BaseSettings):
     mail_security: Literal["ssl", "none"] = "ssl"
 
     seconds_per_day: int = Field(60, gt=0)
-    business_start: datetime | None = None
+    # The sample replies use dates close to this one. Empty means now.
+    business_start: datetime | None = datetime.fromisoformat("2026-12-21T09:00:00+05:30")
     wait_after_last_step_days: int = Field(3, ge=0)
 
     poll_seconds: int = Field(5, gt=0)
@@ -55,7 +63,7 @@ class Settings(BaseSettings):
     @classmethod
     def _looks_like_email(cls, value):
         value = value.strip().lower()
-        if value.count("@") != 1 or value.startswith("@") or value.endswith("@"):
+        if value and (value.count("@") != 1 or value.startswith("@") or value.endswith("@")):
             raise ValueError("must be an email address")
         return value
 
@@ -65,16 +73,13 @@ class Settings(BaseSettings):
         # Gmail shows app passwords in groups of four with spaces.
         return value.replace(" ", "").strip()
 
-    @model_validator(mode="after")
-    def _can_work(self):
-        if not self.agent_password and not self.composio_api_key:
-            raise ValueError("set AGENT_PASSWORD or COMPOSIO_API_KEY")
-        # The agent ignores its own emails, so it would never see these replies.
-        plain = [e.split("@")[0].split("+")[0] + "@" + e.split("@")[1]
-                 for e in (self.agent_email, self.customer_inbox)]
-        if plain[0] == plain[1]:
-            raise ValueError("AGENT_EMAIL and CUSTOMER_INBOX must be two different accounts")
-        return self
+    @property
+    def ai_is_set(self) -> bool:
+        return bool(self.llm_api_key)
+
+    @property
+    def mail_is_set(self) -> bool:
+        return bool(self.agent_email and (self.agent_password or self.composio_api_key))
 
 
 @lru_cache

@@ -10,17 +10,9 @@ from typing import Literal
 
 import openai
 from pydantic import BaseModel, Field
-from pydantic_settings import BaseSettings
 
+from app.config import Settings
 from app.playbook import long_date, rupees
-
-
-class AISettings(BaseSettings):
-    """Any service that speaks the OpenAI format works, such as OpenRouter."""
-
-    llm_api_key: str = Field(min_length=1)
-    llm_base_url: str = ""
-    llm_model: str = "openai/gpt-4.1-mini"
 
 
 class Unavailable(RuntimeError):
@@ -235,17 +227,14 @@ def prompt(c: Context) -> str:
 
 
 @lru_cache
-def _client() -> tuple[openai.OpenAI, str]:
-    s = AISettings()
-    return openai.OpenAI(api_key=s.llm_api_key, base_url=s.llm_base_url or None,
-                         timeout=30, max_retries=1), s.llm_model
+def _client(key: str, url: str) -> openai.OpenAI:
+    return openai.OpenAI(api_key=key, base_url=url or None, timeout=30, max_retries=1)
 
 
-def ask(c: Context, temperature: float = 0) -> Reading:
-    client, model = _client()
+def ask(c: Context, s: Settings, temperature: float = 0) -> Reading:
     try:
-        answer = client.chat.completions.parse(
-            model=model, temperature=temperature, max_completion_tokens=1500,
+        answer = _client(s.llm_api_key, s.llm_base_url).chat.completions.parse(
+            model=s.llm_model, temperature=temperature, max_completion_tokens=1500,
             messages=[{"role": "system", "content": RULES}, {"role": "user", "content": prompt(c)}],
             response_format=Reading)
     except (openai.OpenAIError, ValueError) as error:
@@ -254,6 +243,14 @@ def ask(c: Context, temperature: float = 0) -> Reading:
     if reading is None:
         raise Unavailable("the answer did not fit the form")
     return reading
+
+
+def try_out(s: Settings) -> None:
+    """Read one easy reply, to prove the key and the model work. Raises Unavailable."""
+    c = Context(date(2026, 12, 21), "Test customer", ["INV-1"],
+                [OpenInvoice("INV-1", 1000_00, date(2026, 12, 1))], "Will pay by 30 December 2026.")
+    if [(f.action, f.promised_date) for f in ask(c, s).findings] != [("promise", "2026-12-30")]:
+        raise Unavailable("it read an easy reply wrongly")
 
 
 # --- checks on the answer ---------------------------------------------------

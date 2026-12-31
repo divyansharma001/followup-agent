@@ -42,6 +42,10 @@ An eval is a test that measures how often the AI reads a reply correctly.
 - If the inbox cannot be read, no emails go out in that round.
 - The same playbook step is never sent twice in one round.
 - Emails only go to the test inbox, unless that safety setting is turned off.
+- No email goes out until a person presses Start.
+- The agent and the test inbox must be two different accounts.
+- Another website, open in the same browser, cannot use the workspace.
+- A saved key or password is never sent back to the page.
 - An email with an unfilled placeholder is never sent.
 - Each round has a limit on how many emails it can send.
 

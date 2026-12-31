@@ -4,15 +4,16 @@ from contextlib import asynccontextmanager
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
-from app import clock, db, people, playbook
-from app.config import ROOT, get_settings
+from app import clock, db, people, playbook, setup
+from app.config import ROOT, Settings, get_settings
 
 BOOK = playbook.load()
 UNPAID = ("GREATEST(0, i.amount_paise - COALESCE((SELECT sum(amount_paise + tds_paise) FROM payments p"
@@ -42,6 +43,26 @@ def database():
 Conn = Annotated[object, Depends(database)]
 
 
+def settings(conn: Conn) -> Settings:
+    return setup.current(conn, get_settings())
+
+
+Current = Annotated[Settings, Depends(settings)]
+
+# There is no login, so only pages from this computer may use the app.
+# The first line stops a website that points its own name at this computer.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+
+
+@app.middleware("http")
+async def only_our_own_page(request: Request, call_next):
+    """Stops another website, open in the same browser, from pressing buttons here."""
+    origin = request.headers.get("origin")
+    if request.method != "GET" and origin and origin.split("//")[-1] != request.headers.get("host"):
+        return JSONResponse({"detail": "Only the workspace itself can do this"}, status_code=403)
+    return await call_next(request)
+
+
 def problem(status: int):
     return lambda request, error: JSONResponse({"detail": str(error)}, status_code=status)
 
@@ -49,10 +70,12 @@ def problem(status: int):
 app.add_exception_handler(people.NotAllowed, problem(422))
 app.add_exception_handler(people.AlreadyHandled, problem(409))
 app.add_exception_handler(LookupError, problem(404))
+app.add_exception_handler(setup.Problem, lambda request, error: JSONResponse(
+    {"detail": str(error), "step": error.step}, status_code=422))
 
 
 @app.get("/api/state")
-def state(conn: Conn) -> dict:
+def state(conn: Conn, s: Current) -> dict:
     row = conn.execute("SELECT * FROM clock").fetchone()
     beat = conn.execute("SELECT problem, extract(epoch FROM now() - seen_at)::int AS seconds_ago"
                         " FROM agent_health").fetchone()
@@ -61,6 +84,12 @@ def state(conn: Conn) -> dict:
         "now": clock.now(conn) if row else None,
         "paused": row["paused"] if row else False,
         "seconds_per_day": row["seconds_per_day"] if row else None,
+        "agent_email": s.agent_email,
+        "next_email_at": conn.execute("SELECT min(next_action_at) AS t FROM invoices WHERE status='chasing'"
+                                      " AND steps_sent < %s", (len(BOOK.steps),)).fetchone()["t"],
+        "counts": {r["status"]: r["n"] for r in conn.execute("SELECT status, count(*) AS n FROM invoices GROUP BY 1")},
+        "unpaid_paise": conn.execute(f"SELECT COALESCE(sum({UNPAID}), 0)::bigint AS n FROM invoices i"
+                                     " WHERE status <> 'closed'").fetchone()["n"],
         "attention": conn.execute("SELECT count(*) AS n FROM attention_items WHERE resolved_at IS NULL").fetchone()["n"],
         "agent": ("starting" if beat is None else "stopped" if beat["seconds_ago"] > 90
                   else "problem" if beat["problem"] else "running"),
@@ -71,15 +100,101 @@ def state(conn: Conn) -> dict:
 class ClockChange(BaseModel):
     paused: bool | None = None
     skip_days: float = Field(0, ge=0, le=60)
-    seconds_per_day: int | None = Field(None, ge=1, le=86400)
 
 
 @app.post("/api/clock")
-def change_clock(body: ClockChange, conn: Conn) -> dict:
+def change_clock(body: ClockChange, conn: Conn, s: Current) -> dict:
     if not conn.execute("SELECT 1 FROM clock").fetchone():
         raise people.NotAllowed("The invoices are not loaded yet")
-    clock.change(conn, paused=body.paused, skip_days=body.skip_days, seconds_per_day=body.seconds_per_day)
-    return state(conn)
+    clock.change(conn, paused=body.paused, skip_days=body.skip_days)
+    return state(conn, s)
+
+
+# --- set up and settings ---
+
+@app.get("/api/setup")
+def show_setup(conn: Conn, s: Current) -> dict:
+    return setup.show(conn, s, get_settings(), BOOK)
+
+
+Text = Annotated[str, Field(max_length=500)]
+
+
+class Password(BaseModel):
+    email: Text
+    password: Text
+
+
+@app.post("/api/setup/mail/password")
+def mail_password(body: Password, conn: Conn, s: Current) -> dict:
+    setup.connect_with_password(conn, s, body.email, body.password)
+    return {"ok": True}
+
+
+class ComposioKey(BaseModel):
+    key: Text = ""  # empty means the saved one
+
+
+@app.post("/api/setup/mail/composio")
+def composio_accounts(body: ComposioKey, s: Current) -> dict:
+    return {"accounts": setup.composio_accounts(s, body.key)}
+
+
+@app.post("/api/setup/mail/composio/link")
+def composio_link(body: ComposioKey, s: Current, request: Request) -> dict:
+    return setup.composio_link(s, body.key, f"{request.base_url}?gmail=done")
+
+
+class ComposioAccount(ComposioKey):
+    account_id: str = Field(pattern=r"^[\w-]{1,100}$")
+
+
+@app.post("/api/setup/mail/composio/finish")
+def composio_finish(body: ComposioAccount, conn: Conn, s: Current) -> dict:
+    return {"connected": setup.composio_finish(conn, s, body.key, body.account_id)}
+
+
+class Inbox(BaseModel):
+    email: Text
+
+
+@app.post("/api/setup/inbox")
+def save_inbox(body: Inbox, conn: Conn, s: Current) -> dict:
+    setup.set_inbox(conn, s, body.email)
+    return {"ok": True}
+
+
+class AIKey(BaseModel):
+    key: Text
+
+
+@app.post("/api/setup/ai")
+def save_ai(body: AIKey, conn: Conn, s: Current) -> dict:
+    setup.set_ai(conn, s, body.key)
+    return {"ok": True}
+
+
+class Timing(BaseModel):
+    seconds_per_day: int | None = Field(None, ge=1, le=86400)
+    wait_days: int | None = Field(None, ge=0, le=60)
+    start_now: bool | None = None
+
+
+@app.post("/api/setup/timing")
+def save_timing(body: Timing, conn: Conn) -> dict:
+    setup.set_timing(conn, body.seconds_per_day, body.wait_days, body.start_now)
+    return {"ok": True}
+
+
+@app.post("/api/setup/start")
+def start(conn: Conn, s: Current) -> dict:
+    return {"invoices": setup.start(conn, s)}
+
+
+@app.post("/api/setup/start-over")
+def start_over(conn: Conn) -> dict:
+    setup.start_over(conn)
+    return {"ok": True}
 
 
 def suggested_tds(unpaid: int, claimed: int | None) -> int:
@@ -122,9 +237,9 @@ class Decision(BaseModel):
 
 
 @app.post("/api/attention/{item_id}")
-def decide(item_id: int, body: Decision, conn: Conn) -> dict:
+def decide(item_id: int, body: Decision, conn: Conn, s: Current) -> dict:
     values = body.model_dump() | {"note": body.note.strip()}
-    people.decide(conn, get_settings(), item_id, people.Choice(**values), len(BOOK.steps))
+    people.decide(conn, s, item_id, people.Choice(**values), len(BOOK.steps))
     return {"ok": True}
 
 

@@ -29,9 +29,20 @@ export const STATUS: Record<Status, string> = {
   closed: "Closed",
 };
 
+/** How the invoices are doing, in the order the bar shows them. */
+export const PROGRESS: [Status, string][] = [
+  ["chasing", "being chased"],
+  ["promised", "promised"],
+  ["waiting_confirmation", "say paid"],
+  ["disputed", "disputed"],
+  ["needs_decision", "need a decision"],
+  ["paid", "paid"],
+  ["closed", "closed"],
+];
+
 /** In the order a person should work through them: money first. */
 export const GROUPS: [ItemType, string][] = [
-  ["says_paid", "Says paid"],
+  ["says_paid", "Confirm payment"],
   ["dispute", "Disputes"],
   ["promise_passed", "Promise date passed"],
   ["no_reply", "No reply"],

@@ -21,7 +21,7 @@ export const Pill = ({ status }: { status: Status }) => (
   <span className={`pill pill-${status}`}>{STATUS[status]}</span>
 );
 
-export function Button({ kind = "plain", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: "main" | "plain" | "quiet" }) {
+export function Button({ kind = "plain", ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: "main" | "plain" | "danger" }) {
   return <button type="button" className={`button button-${kind}`} {...rest} />;
 }
 

@@ -15,6 +15,26 @@ export interface AppState {
   attention: number;
   agent: "starting" | "stopped" | "problem" | "running";
   problem: string | null;
+  agent_email: string;
+  next_email_at: string | null;
+  counts: Partial<Record<Status, number>>;
+  unpaid_paise: number;
+}
+
+export type SetupStep = "mail" | "inbox" | "ai" | "file";
+
+export interface SetupState {
+  started: boolean;
+  mail: { ready: boolean; email: string; by: "composio" | "password" | null; key_end: string | null };
+  inbox: { ready: boolean; email: string; example: string | null };
+  ai: { ready: boolean; model: string; key_end: string | null };
+  file: { invoices: number; customers: number; total_paise: number; problem: string | null };
+  preview: { subject: string; body: string } | null;
+  days: number[];
+  seconds_per_day: number;
+  wait_days: number;
+  start_now: boolean;
+  start_date: string | null;
 }
 
 export interface Item {
@@ -78,6 +98,11 @@ export interface InvoiceDetail extends InvoiceRow {
   activity: ActivityRow[];
 }
 
+/** `step` says which part of the set up needs fixing. */
+export class Failure extends Error {
+  constructor(message: string, readonly step?: SetupStep) { super(message); }
+}
+
 async function call<T>(path: string, body?: unknown): Promise<T> {
   let answer: Response;
   try {
@@ -90,8 +115,8 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
     throw new Error("Cannot reach the server. Check that it is running, then try again.");
   }
   if (!answer.ok) {
-    const detail = (await answer.json().catch(() => null))?.detail;
-    throw new Error(typeof detail === "string" ? detail : "That did not work. Check what you typed and try again.");
+    const body = await answer.json().catch(() => null);
+    throw new Failure(typeof body?.detail === "string" ? body.detail : "That did not work. Check what you typed and try again.", body?.step);
   }
   return answer.json();
 }

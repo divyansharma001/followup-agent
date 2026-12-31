@@ -17,47 +17,44 @@ A person steps in only when a decision is needed.
 - A second, different email account that plays the customers. It must accept `+` addresses, as Gmail does.
 - An AI key from OpenRouter or OpenAI.
 
-### 1. Fill in the settings
-
-```sh
-cp .env.example .env
-```
-
-| Setting | What to put there |
-|---|---|
-| `AGENT_EMAIL` | The agent's Gmail address |
-| `AGENT_PASSWORD` or `COMPOSIO_API_KEY` | How the agent signs in. Fill in one, see below |
-| `CUSTOMER_INBOX` | The second account. `you@gmail.com` becomes `you+sharma.traders@gmail.com` and so on, one address per customer |
-| `LLM_API_KEY` | Your AI key |
-
-Two ways to sign in to Gmail:
-
-- **App password:** turn on 2-step verification, then make a password at https://myaccount.google.com/apppasswords.
-- **Composio:** connect the Gmail account in Composio, then copy your Composio API key. The key must be allowed to use "proxy execute".
-
-If both are filled in, the agent uses Composio.
-The other settings have working defaults, explained in [.env.example](.env.example).
-
-### 2. Start it
+### 1. Start the app
 
 ```sh
 docker compose up --build
 ```
 
-- Open the workspace at http://localhost:8080.
-- The first 43 emails go out straight away, 10 at a time.
-- One business day takes 60 seconds, so the full cycle takes about 10 minutes.
+Then open http://localhost:8080.
+
+### 2. Set it up in the browser
+
+The page asks for four things, and tries each one before it moves on:
+
+1. **Gmail:** the account the agent sends from. There are two ways to connect it:
+   - **Composio:** paste your Composio API key, then sign in on Google's page. The key must be allowed to use "proxy execute".
+   - **App password:** turn on 2-step verification, then make a password at https://myaccount.google.com/apppasswords.
+2. **Test inbox:** the second account. `you@gmail.com` becomes `you+sharma.traders@gmail.com` and so on, one address per customer.
+3. **AI key:** from OpenRouter or OpenAI.
+4. **Review:** see the first email and choose how fast time runs.
+
+Nothing is sent until you press **Start**.
+Then the first 43 emails go out, 10 at a time.
+One business day takes 60 seconds, so the full cycle takes about 10 minutes.
+
+You can change all of this later in Settings.
+If you prefer a file, copy [.env.example](.env.example) to `.env` before you start the app.
 
 ### 3. Reply as a customer
 
-1. Pause the clock, so you have time to type.
+1. In Settings, pause the test clock, so you have time to type.
 2. Open the customer inbox and reply to any reminder. [sample_replies.md](sample_replies.md) has 41 replies to copy.
-3. Watch the workspace. The agent reads the reply within seconds, and still does so while the clock is paused.
-4. Start the clock again to see what happens next.
+3. Watch "Needs attention" and "Activity". The agent reads the reply within seconds, even while the clock is paused.
+4. Start the clock again, or skip a day, to see what happens next.
 
 The clock starts on 21 December 2026, because the sample replies use dates close to it.
 
 ### Clock commands
+
+Settings has these too, as buttons.
 
 | Command | What it does |
 |---|---|
@@ -68,7 +65,8 @@ The clock starts on 21 December 2026, because the sample replies use dates close
 | `docker compose exec worker python -m app.cli speed 30` | Makes one day take 30 seconds |
 
 To stop, run `docker compose down`.
-To delete all the agent's data and start over, run `docker compose down -v`.
+To clear the history but keep your connections, use "Start over" in Settings.
+To delete everything, keys included, run `docker compose down -v`.
 
 ## How it works
 
@@ -114,6 +112,7 @@ Everything is saved in Postgres, so it can stop and start without losing its pla
 | `backend/app/understand.py` | The AI prompt, and the checks on its answer |
 | `backend/app/act.py`, `lifecycle.py` | The rules, and how the status is chosen |
 | `backend/app/people.py`, `api.py` | What each workspace button does |
+| `backend/app/setup.py` | Connecting the accounts, Start and Start over |
 | `web/` | The workspace page |
 | `db/schema.sql` | The tables |
 
@@ -132,7 +131,7 @@ docker compose --profile test run --build --rm tests
 - They use a separate database, a local mail server and a pretend Composio. They never touch Gmail and need no AI key.
 - The whole-story tests run all 41 sample replies until every invoice is paid or closed.
 
-To score the real AI on the 41 sample replies:
+To score the real AI on the 41 sample replies, put `LLM_API_KEY` in `.env`, then run:
 
 ```sh
 docker compose --profile evals run --build --rm evals sample
@@ -150,7 +149,8 @@ It also got 32 of 32 right on two sets of replies that we kept apart from the pr
 
 ## Known limits
 
-- The workspace has no login, so it opens only on the computer that runs it.
+- The workspace has no login, so it opens only on the computer that runs it. Other websites cannot use it.
+- Keys typed into the workspace are saved in its database as plain text. The page only ever shows their last 4 characters.
 - Attachments are not read. A person can open them in Gmail.
 - If a dispute ends in a credit note, the invoice amount is not lowered. A person closes the invoice instead.
 - Gmail limits how many emails an account can send per day. One full cycle sends up to 129.

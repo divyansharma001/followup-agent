@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from app import clock, composio, mailbox
-from app.config import Settings
 from test_act import promise
 
 
@@ -144,7 +143,7 @@ def test_clear_errors_and_nothing_sent(world, gmail):
             world.start()
         assert not gmail.mails
     world.s.composio_api_key = "bad"
-    problem("refused the key")
+    problem("refused this key")
     world.s.composio_api_key = "good"
     gmail.accounts = []
     problem("No Gmail account")
@@ -154,13 +153,4 @@ def test_clear_errors_and_nothing_sent(world, gmail):
     gmail.status = 401
     problem("Connect the account again")
     gmail.status, gmail.me = None, "someone@else.test"
-    problem("not AGENT_EMAIL")
-
-
-def test_settings_need_one_way_in_and_two_accounts():
-    good = dict(agent_email="a@g.test", customer_inbox="b@g.test", agent_password="", composio_api_key="k")
-    assert Settings(**good)
-    with pytest.raises(ValueError, match="AGENT_PASSWORD or COMPOSIO_API_KEY"):
-        Settings(**good | {"composio_api_key": ""})
-    with pytest.raises(ValueError, match="two different accounts"):
-        Settings(**good | {"customer_inbox": "a+x@g.test"})
+    problem("not the agent")

@@ -7,7 +7,7 @@ import time
 
 import httpx
 
-from app import act, db, inbox, intake, mailbox, outbox, playbook, understand
+from app import act, db, inbox, mailbox, outbox, playbook, setup, understand
 from app.composio import GmailError
 from app.config import Settings, get_settings
 
@@ -51,28 +51,25 @@ def explain(error: Exception) -> str:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
-    s, book = get_settings(), playbook.load()
-    understand.AISettings()  # stop now if the AI key is missing
+    book, wait = playbook.load(), get_settings().poll_seconds
     while True:
         try:
             with db.connect() as conn:
                 conn.execute("SELECT pg_advisory_lock(%s)", (ONLY_ONE_WORKER,))
                 db.create_tables(conn)
-                if not conn.execute("SELECT 1 FROM invoices LIMIT 1").fetchone():
-                    # Log in first, so business time does not run while mail is broken.
-                    with mailbox.connect(s) as mail:
-                        inbox.read(conn, s, mail, len(book.steps))
-                    log.info("Loaded %s invoices", intake.load(conn, s))
                 while True:
-                    run_once(conn, s, book, understand.ask)
+                    # Nothing happens until a person presses Start in the workspace.
+                    started = setup.started(conn)
+                    if started:
+                        # Read again each round, so a change in the workspace works at once.
+                        s = setup.current(conn, get_settings())
+                        run_once(conn, s, book, lambda c: understand.ask(c, s))
                     report()
-                    time.sleep(s.poll_seconds)
-        except intake.BadFile:
-            raise
+                    time.sleep(wait if started else 1)
         except Exception as error:
-            log.exception("This round failed. Trying again in %s seconds", s.poll_seconds)
+            log.exception("This round failed. Trying again in %s seconds", wait)
             report(explain(error))
-            time.sleep(s.poll_seconds)
+            time.sleep(wait)
 
 
 if __name__ == "__main__":

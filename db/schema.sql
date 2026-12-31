@@ -31,9 +31,16 @@ CREATE TABLE clock (
   paused           BOOLEAN NOT NULL DEFAULT false
 );
 
+-- What a person set in the workspace. These win over .env.
+CREATE TABLE settings (
+  name   TEXT PRIMARY KEY,
+  value  TEXT NOT NULL
+);
+
 -- One row. How far into the agent's inbox we have read.
 CREATE TABLE inbox_position (
   id           INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  account      TEXT NOT NULL,   -- a different account starts from its own end
   uid_validity BIGINT NOT NULL,
   last_uid     BIGINT NOT NULL
 );

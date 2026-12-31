@@ -12,7 +12,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
-from app.config import ROOT
+from app.config import ROOT, get_settings
 from app.understand import Context, NotSafe, OpenInvoice, Unavailable, ask, check
 
 STOPS_EMAILS = {"promise", "says_paid", "dispute"}
@@ -44,7 +44,7 @@ def contexts(cases: list[dict]) -> list[Context]:
 def answer(c: Context, temperature: float = 0) -> list[dict]:
     """The same path the real agent uses: ask, then check."""
     try:
-        found = check(c, ask(c, temperature))
+        found = check(c, ask(c, get_settings(), temperature))
     except NotSafe as why:
         return [dict(invoice=n, action="hand_to_person", why=str(why)) for n in c.about]
     except Unavailable as why:
@@ -101,4 +101,6 @@ if __name__ == "__main__":
     parser.add_argument("set", choices=["sample", "held_out", "held_out_2"])
     parser.add_argument("--repeat", action="store_true")
     args = parser.parse_args()
+    if not get_settings().ai_is_set:
+        raise SystemExit("Put LLM_API_KEY in .env first. See .env.example.")
     raise SystemExit(0 if run({"sample": "sample_replies"}.get(args.set, args.set), args.repeat) else 1)

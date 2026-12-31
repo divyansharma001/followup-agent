@@ -21,7 +21,7 @@ export function Activity() {
 
   return (
     <>
-      <div className="page-head"><h1>Activity</h1><p className="muted">Everything the agent and people did, and why</p></div>
+      <div className="page-head"><h1>Activity</h1><p className="lead">Everything the agent and people did, and why.</p></div>
       <div className="tools">
         <Choices label="Filter activity" value={kind} onChange={setKind} options={[
           { id: "all", label: "All" }, { id: "emails", label: "Emails sent" }, { id: "replies", label: "Replies" },

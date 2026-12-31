@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { type InvoiceRow, type Item, post, useLive } from "./api";
+import { type AppState, type InvoiceRow, type Item, post, useLive } from "./api";
 import { Button, Empty, Field, Icon, Loading, Problem } from "./ui";
-import { day, GROUPS, isoDay, moment, money, plainAmount, toPaise } from "./words";
+import { day, GROUPS, isoDay, moment, money, plainAmount, PROGRESS, toPaise } from "./words";
 
-export function Attention({ now, openId, onChange }: { now: string; openId: number | null; onChange: () => void }) {
+export function Attention({ state, now, openId, onChange }: { state: AppState; now: string; openId: number | null; onChange: () => void }) {
   const { data, error, refresh } = useLive<Item[]>("/attention");
   const [done, setDone] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -31,6 +31,8 @@ export function Attention({ now, openId, onChange }: { now: string; openId: numb
   // On a wide screen the first case is open already. On a phone the list comes first.
   const shown = open ?? sorted[0] ?? null;
 
+  const invoices = Object.entries(state.counts).reduce((sum, [s, n]) => sum + (s === "paid" || s === "closed" ? 0 : n), 0);
+
   const finished = async (message: string) => {
     const at = sorted.findIndex((i) => i.id === shown?.id);
     const next = sorted[at + 1] ?? sorted[at - 1];
@@ -44,12 +46,14 @@ export function Attention({ now, openId, onChange }: { now: string; openId: numb
   return (
     <>
       <div className="page-head">
-        <h1 ref={heading} tabIndex={-1}>Needs attention</h1>
+        <h1 ref={heading} tabIndex={-1}>{!data.length ? "Nothing needs you right now" : data.length === 1 ? "1 thing needs you" : `${data.length} things need you`}</h1>
+        <p className="lead">{money(state.unpaid_paise)} is unpaid across {invoices} invoices.{!!state.counts.chasing && (data.length ? " The agent is chasing the rest." : " The agent is chasing them.")}</p>
         <p className="done" role="status">{done && <><Icon name="check" />{done}</>}</p>
       </div>
       {error && <Problem>{error}</Problem>}
+      <Progress counts={state.counts} />
       {!shown ? (
-        <Empty title="Nothing needs you right now">The agent is chasing the rest. Cases appear here when a customer says they paid, disputes an invoice, misses a promise or does not reply.</Empty>
+        <Empty title="Your list is clear">Cases appear here when a customer says they paid, disputes an invoice, misses a promise or does not reply.</Empty>
       ) : (
         <div className={`desk${open ? " desk-open" : ""}`}>
           <nav className="queue" ref={queue} aria-label="Cases">
@@ -80,12 +84,38 @@ export function Attention({ now, openId, onChange }: { now: string; openId: numb
   );
 }
 
+function Progress({ counts }: { counts: AppState["counts"] }) {
+  const parts = PROGRESS.filter(([s]) => counts[s]);
+  return (
+    <div className="progress">
+      <div className="bar" aria-hidden="true">{parts.map(([s]) => <span key={s} className={`fill-${s}`} style={{ flexGrow: counts[s] }} />)}</div>
+      <ul>{parts.map(([s, words]) => <li key={s}><i className={`fill-${s}`} /><b>{counts[s]}</b> {words}</li>)}</ul>
+    </div>
+  );
+}
+
+/** Each case is one plain question. */
+function question(i: Item): string {
+  const who = i.customer ?? "this customer";
+  switch (i.type) {
+    case "says_paid": return `Did ${money(i.claimed_paise ?? i.unpaid_paise ?? 0)} arrive from ${who}?`;
+    case "dispute": return `Is the problem with ${who} settled?`;
+    case "promise_passed": return `${who} missed the promised date. Keep chasing?`;
+    case "no_reply": return `${who} never replied. Keep chasing?`;
+    case "no_clear_answer": return `${who} gave no clear answer. Keep chasing?`;
+    case "unread_reply": return `What does ${who} mean?`;
+    case "send_failed": return `The email to ${who} could not be delivered`;
+    case "unmatched_reply": return "Which invoice is this reply about?";
+    case "request": return `Can you handle this for ${who}?`;
+  }
+}
+
 function Case({ item, now, onDone }: { item: Item; now: string; onDone: (message: string) => Promise<void> }) {
   return (
     <article className="case">
       <a className="back" href="#/attention"><Icon name="back" />All cases</a>
       <header>
-        <h2>{item.customer ?? "Unknown customer"}</h2>
+        <h2>{question(item)}</h2>
         {item.invoice_no && (
           <p className="case-facts">
             <a href={`#/invoices/${item.invoice_no}`}>{item.invoice_no}</a>
@@ -96,10 +126,7 @@ function Case({ item, now, onDone }: { item: Item; now: string; onDone: (message
         )}
       </header>
 
-      <section>
-        <h3>Why it is here</h3>
-        <p>{item.reason.replace(/\.$/, "")}.</p>
-      </section>
+      <p className="why"><b>Why it is here:</b> {item.reason.replace(/\.$/, "")}.</p>
 
       <section>
         <h3>What the customer said</h3>
@@ -172,24 +199,22 @@ function Decide({ item, now, onDone }: { item: Item; now: string; onDone: (messa
   );
   const changed = email.trim() ? { new_email: email.trim() } : {};
 
-  let title: string, fields: React.ReactNode = null, buttons: React.ReactNode, effect: string;
+  let fields: React.ReactNode = null, buttons: React.ReactNode, effect: string;
   switch (item.type) {
     case "says_paid": {
       const settles = (toPaise(amount) ?? 0) + (tds.trim() ? toPaise(tds) ?? 0 : 0) === unpaid;
-      title = "Has the money arrived?";
       fields = <div className="pair">
         {moneyField("Amount received", amount, setAmount)}
         {moneyField("TDS (optional)", tds, setTds, item.suggested_tds_paise ? "The shortfall is exactly a standard TDS rate." : undefined)}
       </div>;
       effect = settles ? "This settles the invoice. If it has not arrived, chasing resumes with the next email." : "The rest stays unpaid, and the agent keeps following it up.";
       buttons = <>
-        <Button kind="main" disabled={busy} onClick={() => withAmount((p, t) => send("received", settles ? `${name} is paid` : `Payment recorded on ${name}`, { amount_paise: p, tds_paise: t }))}>Confirm received</Button>
+        <Button kind="main" disabled={busy} onClick={() => withAmount((p, t) => send("received", settles ? `${name} is paid` : `Payment recorded on ${name}`, { amount_paise: p, tds_paise: t }))}>Yes, it arrived</Button>
         <Button disabled={busy} onClick={() => send("not_received", `${name}: not received`)}>Not received</Button>
       </>;
       break;
     }
     case "dispute":
-      title = "Is the problem settled?";
       fields = noteField();
       effect = "Marking it resolved sends the next email straight away.";
       buttons = <>
@@ -198,7 +223,6 @@ function Decide({ item, now, onDone }: { item: Item; now: string; onDone: (messa
       </>;
       break;
     case "unread_reply":
-      title = "What does the reply mean?";
       fields = <>
         <div className="pair">
           <Field label="Promised date">{(id) => <input id={id} type="date" min={isoDay(now)} value={date} onChange={(e) => setDate(e.target.value)} />}</Field>
@@ -214,13 +238,11 @@ function Decide({ item, now, onDone }: { item: Item; now: string; onDone: (messa
       </>;
       break;
     case "request":
-      title = "Have you handled this?";
       fields = emailField;
       effect = "The agent keeps chasing while this is open.";
       buttons = <Button kind="main" disabled={busy} onClick={() => send("done", `${name}: request done`, changed)}>Mark as done</Button>;
       break;
     case "unmatched_reply":
-      title = "Which invoice is it about?";
       fields = <InvoicePicker value={invoice} onChange={setInvoice} />;
       effect = "Once matched, the agent reads the reply and acts on it.";
       buttons = <>
@@ -229,7 +251,6 @@ function Decide({ item, now, onDone }: { item: Item; now: string; onDone: (messa
       </>;
       break;
     default:
-      title = item.type === "send_failed" ? "Fix the address, or close the invoice" : "Keep chasing, or close it?";
       fields = <>{item.type !== "promise_passed" && item.type !== "no_clear_answer" && emailField}{noteField()}</>;
       effect = "Resuming sends an email straight away.";
       buttons = <>
@@ -239,8 +260,7 @@ function Decide({ item, now, onDone }: { item: Item; now: string; onDone: (messa
   }
 
   return (
-    <section className="decide" aria-busy={busy}>
-      <h3>{title}</h3>
+    <section className="decide" aria-label="Decide" aria-busy={busy}>
       {fields}
       {error && <Problem>{error}</Problem>}
       <div className="buttons">{buttons}</div>

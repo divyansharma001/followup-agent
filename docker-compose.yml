@@ -17,14 +17,14 @@ services:
 
   worker:
     <<: *backend
-    env_file: .env
+    env_file: [{ path: .env, required: false }]
     environment: { DATABASE_URL: "postgresql://agent:agent@db:5432/agent" }
     restart: unless-stopped
 
   # The workspace: http://localhost:8080. Only this computer can open it, as it has no login.
   workspace:
     <<: *backend
-    env_file: .env
+    env_file: [{ path: .env, required: false }]
     environment: { DATABASE_URL: "postgresql://agent:agent@db:5432/agent" }
     command: ["uvicorn", "app.api:app", "--host", "0.0.0.0", "--port", "8080"]
     ports: ["127.0.0.1:${WORKSPACE_PORT:-8080}:8080"]
@@ -69,7 +69,7 @@ services:
   evals:
     build: { context: ., dockerfile: backend/Dockerfile }
     profiles: [evals]
-    env_file: .env
+    env_file: [{ path: .env, required: false }]
     entrypoint: ["python", "-m", "app.evals"]
     command: ["sample"]
 

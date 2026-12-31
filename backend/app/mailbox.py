@@ -10,12 +10,14 @@ import smtplib
 import ssl
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date, timedelta
 from email.message import EmailMessage
 from typing import Protocol
 
 from app.config import Settings
 
 TIMEOUT = 30
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 Position = tuple[int, int]
 
 
@@ -28,6 +30,9 @@ class Refused(RuntimeError):
 
 
 class Mail(Protocol):
+    def check(self) -> None:
+        """Prove that reading and sending are allowed. Raises LoginFailed."""
+
     def start(self) -> Position:
         """Where the inbox ends right now."""
 
@@ -105,6 +110,9 @@ class PasswordMail:
             except (OSError, imaplib.IMAP4.error, smtplib.SMTPException):
                 pass
 
+    def check(self) -> None:
+        self.imap, self.smtp
+
     def _open_inbox(self) -> int:
         _ok(self.imap.select("INBOX", readonly=True))
         return int(self.imap.response("UIDVALIDITY")[1][0])
@@ -118,9 +126,12 @@ class PasswordMail:
 
     def new_messages(self, after: Position) -> Iterator[tuple[Position, bytes | None]]:
         validity = self._open_inbox()
-        # If the server renumbered the inbox, read it all. Saved replies are skipped later.
-        last = after[1] if after[0] == validity else 0
-        for uid in self._numbers(f"UID {last + 1}:*"):
+        last, search = after[1], f"UID {after[1] + 1}:*"
+        if after[0] != validity:
+            # The numbers mean nothing now. Read the last 30 days. Saved replies are skipped later.
+            since = date.today() - timedelta(days=30)
+            last, search = 0, f"SINCE {since.day}-{MONTHS[since.month - 1]}-{since.year}"
+        for uid in self._numbers(search):
             if uid <= last:  # "5:*" also returns the newest message when it is older than 5
                 continue
             data = _ok(self.imap.uid("FETCH", str(uid), "(BODY.PEEK[])"))

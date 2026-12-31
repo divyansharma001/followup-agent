@@ -102,12 +102,18 @@ def save(conn, s: Settings, mail: Incoming, total_steps: int) -> str:
     return "handed over" if problem else "saved"
 
 
+def begin(conn, s: Settings, mail: mailbox.Mail) -> None:
+    """First time in this account. Mail that is already here is not about our emails."""
+    conn.execute("INSERT INTO inbox_position (account, uid_validity, last_uid) VALUES (%s, %s, %s)"
+                 " ON CONFLICT (id) DO UPDATE SET account=EXCLUDED.account,"
+                 " uid_validity=EXCLUDED.uid_validity, last_uid=EXCLUDED.last_uid", (s.agent_email, *mail.start()))
+
+
 def read(conn, s: Settings, mail: mailbox.Mail, total_steps: int) -> int:
     """Read everything new. Returns how many replies were stored."""
-    place = conn.execute("SELECT * FROM inbox_position").fetchone()
+    place = conn.execute("SELECT * FROM inbox_position WHERE account=%s", (s.agent_email,)).fetchone()
     if place is None:
-        # First run: mail that was already here is not about our emails.
-        conn.execute("INSERT INTO inbox_position (uid_validity, last_uid) VALUES (%s, %s)", mail.start())
+        begin(conn, s, mail)
         return 0
     stored = 0
     for position, raw in mail.new_messages((place["uid_validity"], place["last_uid"])):
