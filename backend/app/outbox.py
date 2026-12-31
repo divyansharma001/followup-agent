@@ -40,6 +40,18 @@ def has_replied(conn, inv: dict) -> bool:
         " 'infinity') LIMIT 1", {"no": inv["invoice_no"], "round": inv["round"]}).fetchone())
 
 
+# A reply that is waiting to be read may be a promise. Do not talk over it.
+DUE = """i.status='chasing' AND i.next_action_at <= %s
+ AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.customer_id=i.customer_id AND r.status='new')
+ AND NOT EXISTS (SELECT 1 FROM sent_emails e WHERE e.invoice_no=i.invoice_no AND e.status='sending')"""
+
+
+def is_due(conn, s: Settings) -> bool:
+    """Would the next round send something?"""
+    return not wait_until(conn, s) and bool(
+        conn.execute(f"SELECT 1 FROM invoices i WHERE {DUE} LIMIT 1", (clock.now(conn),)).fetchone())
+
+
 def prepare_next(conn, s: Settings, book: Playbook) -> dict | None | bool:
     """Take one due invoice and save its email as "sending".
 
@@ -50,12 +62,7 @@ def prepare_next(conn, s: Settings, book: Playbook) -> dict | None | bool:
         inv = conn.execute(
             "SELECT i.*, c.contact_name, c.contact_email FROM invoices i"
             " JOIN customers c ON c.id = i.customer_id"
-            " WHERE i.status='chasing' AND i.next_action_at <= %s"
-            # A reply that is waiting to be read may be a promise. Do not talk over it.
-            " AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.customer_id=i.customer_id"
-            "                 AND r.status='new')"
-            " AND NOT EXISTS (SELECT 1 FROM sent_emails e WHERE e.invoice_no=i.invoice_no"
-            "                 AND e.status='sending')"
+            f" WHERE {DUE}"
             " ORDER BY i.next_action_at, i.invoice_no LIMIT 1 FOR UPDATE OF i SKIP LOCKED",
             (now,)).fetchone()
         if inv is None:

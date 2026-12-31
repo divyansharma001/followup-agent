@@ -16,8 +16,24 @@ log = logging.getLogger("worker")
 ONLY_ONE_WORKER = 4207
 
 
+last_look = float("-inf")  # when we last read the inbox, in seconds since the computer started
+
+
+def look_now(conn, s: Settings) -> bool:
+    """With Composio each look costs a call. So once a minute, and always just before an email leaves."""
+    return (not s.composio_api_key or time.monotonic() - last_look >= s.composio_check_seconds
+            or outbox.is_due(conn, s))
+
+
 def run_once(conn, s: Settings, book: playbook.Playbook, reader: act.Reader) -> None:
     """If the inbox cannot be read, this stops here and no email goes out."""
+    global last_look
+    if not look_now(conn, s):
+        # What does not need the mail account still happens at once.
+        act.handle_replies(conn, reader, len(book.steps))
+        act.check_promises(conn, len(book.steps))
+        return
+    last_look = time.monotonic()
     with mailbox.connect(s) as mail:
         _round(conn, s, book, reader, mail)
 
@@ -53,7 +69,7 @@ def slowed_down(conn) -> str | None:
     normal = timedelta(seconds=setup.current(conn, s).seconds_between_emails * 1.25)
     if until is None or until - datetime.now(timezone.utc) <= normal:
         return None
-    return f"Gmail asked us to slow down. Emails start again at {until.astimezone(clock.INDIA):%H:%M} India time"
+    return f"The mail service asked us to slow down. Emails start again at {until.astimezone(clock.INDIA):%H:%M} India time"
 
 
 def report(problem: str | None = None) -> None:
@@ -68,6 +84,8 @@ def report(problem: str | None = None) -> None:
 
 def explain(error: Exception) -> str:
     """A plain sentence. Never an unknown raw error, which may hold private details."""
+    if isinstance(error, ComposioError) and error.status in (402, 429):
+        return f"The Composio limit is reached, so no emails are sent or read. {error}"
     if isinstance(error, (mailbox.LoginFailed, ComposioError)):
         return f"The agent cannot use its mail account. {error}"
     if isinstance(error, (OSError, smtplib.SMTPException, imaplib.IMAP4.error, httpx.HTTPError, GmailError)):
@@ -88,9 +106,11 @@ def main() -> None:
                     report(slowed_down(conn))
                     time.sleep(wait if started else 1)
         except Exception as error:
-            log.exception("This round failed. Trying again in %s seconds", wait)
+            # Failed calls to Composio may count too.
+            pause = get_settings().composio_check_seconds if isinstance(error, ComposioError) else wait
+            log.exception("This round failed. Trying again in %s seconds", pause)
             report(explain(error))
-            time.sleep(wait)
+            time.sleep(pause)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ from test_act import promise
 class PretendGmail:
     def __init__(self, me):
         self.broken = {}  # account: error code
-        self.limit, self.tries = False, 0
+        self.limit, self.tries, self.calls = False, 0, []
         self.me, self.mails, self.history, self.oldest = me, {}, 100, 0
         self.status, self.lose_answer, self.accounts = None, False, ["acc_1"]
 
@@ -39,10 +39,27 @@ class PretendGmail:
             return httpx.Response(400, json={"error": {"message": "user_id is required.", "status": 400}})
         if ask["connected_account_id"] in self.broken:
             return httpx.Response(self.broken[ask["connected_account_id"]], json={"error": {"message": "Account is broken."}})
-        assert ask["connected_account_id"] == "acc_1" and ask["endpoint"].startswith(composio.GMAIL)
-        path = ask["endpoint"].removeprefix(composio.GMAIL)
-        status, data = self.answer(ask["method"], path, {p["name"]: p["value"] for p in ask["parameters"]}, ask.get("body"))
-        return httpx.Response(200, json={"status": status, "data": data})
+        assert ask["connected_account_id"] == "acc_1"
+        tool = request.url.path.split("/")[-1]
+        self.calls.append(tool)
+        if tool == "proxy":
+            assert ask["endpoint"] == composio.GMAIL + "/messages/send"  # the free plan has few of these
+            status, data = self.answer("POST", "/messages/send", {}, ask["body"])
+            return httpx.Response(200, json={"status": status, "data": data})
+        # Composio's tools give Gmail's answers, with a few names changed.
+        a = ask["arguments"]
+        path, q = {
+            "GMAIL_GET_PROFILE": lambda: ("/profile", {}),
+            "GMAIL_LIST_HISTORY": lambda: ("/history", {"startHistoryId": a["start_history_id"], "pageToken": a.get("page_token", 0)}),
+            "GMAIL_FETCH_EMAILS": lambda: ("/messages", {"q": a["query"]}),
+            "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID": lambda: (f"/messages/{a['message_id']}", {"format": a["format"]}),
+        }[tool]()
+        status, data = self.answer("GET", path, q, None)
+        if status >= 400:
+            return httpx.Response(200, json={"successful": False, "error": "no", "data": {"status_code": status, "message": "no"}})
+        if path == "/messages":
+            data = {"messages": [{"messageId": m["id"]} for m in data.get("messages", [])]}
+        return httpx.Response(200, json={"successful": True, "error": None, "data": data})
 
     def answer(self, method, path, q, body):
         if self.status:
@@ -79,9 +96,10 @@ class PretendGmail:
                                       if m["label"] == "SENT" and m["msg"]["To"] == to and m["msg"]["Subject"] == subject]}
         mail = self.mails[path.split("/")[-1]]
         if q["format"] == "raw":
+            if mail.get("size", 0) > 10_000_000:
+                return 413, None
             return 200, {"raw": base64.urlsafe_b64encode(mail["raw"]).decode().rstrip("=")}
-        return 200, {"sizeEstimate": mail.get("size", len(mail["raw"])),
-                     "payload": {"headers": [{"name": k, "value": str(v)} for k, v in mail["msg"].items()]}}
+        return 200, {"payload": {"headers": [{"name": k, "value": str(v)} for k, v in mail["msg"].items()]}}
 
 
 @pytest.fixture
@@ -195,3 +213,32 @@ def test_gmail_limit_sends_nothing_more(world, gmail):
     world.start()
     world.tick()
     assert not gmail.mails and gmail.tries == 1
+
+
+def test_composio_calls_are_used_sparingly(world, gmail, monkeypatch):
+    world.start()
+    assert gmail.calls.count("proxy") == 43  # one for each email, none for reading
+    world.tick()  # moves past our own emails
+    world.s.composio_check_seconds = 60
+    gmail.calls.clear()
+    world.reply("> hello", to_invoice="INV-101")
+    world.tick()
+    assert not gmail.calls  # looked a moment ago
+    monkeypatch.setattr(worker, "last_look", worker.last_look - 60)
+    world.tick()
+    assert gmail.calls == ["GMAIL_LIST_HISTORY", "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]
+    assert world.one("SELECT count(*) n FROM replies")["n"] == 1
+
+
+def test_the_inbox_is_read_just_before_an_email_leaves(world, gmail):
+    world.start()
+    world.s.composio_check_seconds = 60
+    gmail.calls.clear()
+    world.reply("> hello", to_invoice="INV-101")
+    world.skip(3)
+    assert gmail.calls[0] == "GMAIL_LIST_HISTORY" and "proxy" in gmail.calls
+    assert len(sent(gmail, "INV-101")) == 1  # the unread reply came first
+
+
+def test_a_used_up_plan_is_explained():
+    assert worker.explain(composio.ComposioError(402, "Monthly limit reached")).startswith("The Composio limit is reached")

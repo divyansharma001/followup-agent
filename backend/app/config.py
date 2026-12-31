@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     wait_after_last_step_days: int = Field(3, ge=0)
 
     poll_seconds: int = Field(5, gt=0)
+    # Composio counts every look at the inbox, so look less often there.
+    composio_check_seconds: int = Field(60, ge=0)
     # Real seconds, give or take a quarter. Many emails at once look like spam to Gmail.
     # 0 is only for tests.
     seconds_between_emails: int = Field(60, ge=0)

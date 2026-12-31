@@ -30,7 +30,7 @@ Then open http://localhost:8080.
 The page asks for four things, and tries each one before it moves on:
 
 1. **Gmail:** the account the agent sends from. There are two ways to connect it:
-   - **Composio:** paste your Composio project key (it starts with `ak_`, and is under Project Settings, API Keys), then sign in on Google's page. The key must be allowed to use "proxy execute".
+   - **Composio:** paste your Composio project key (it starts with `ak_`, and is under Project Settings, API Keys), then sign in on Google's page. The key must be allowed to use "proxy execute". The free plan is enough for about two weeks of running day and night: the agent looks for replies once a minute, because Composio counts every look.
    - **App password:** turn on 2-step verification, then make a password at https://myaccount.google.com/apppasswords.
 2. **Test inbox:** the second account. `you@gmail.com` becomes `you+sharma.traders@gmail.com` and so on, one address per customer.
 3. **AI key:** from OpenRouter or OpenAI.
@@ -52,7 +52,7 @@ If you prefer a file, copy [.env.example](.env.example) to `.env` before you sta
 
 1. In the side menu, pause the test clock (on a phone it is in Settings), so you have time to type.
 2. Open the customer inbox and reply to any reminder. [sample_replies.md](sample_replies.md) has 41 replies to copy.
-3. Watch "Needs attention" and "Activity". The agent reads the reply within seconds, even while the clock is paused.
+3. Watch "Needs attention" and "Activity". The agent reads the reply within a minute (within seconds with an app password), even while the clock is paused.
 4. Start the clock again, or skip a day, to see what happens next.
 
 The clock starts on 21 December 2026, because the sample replies use dates close to it.

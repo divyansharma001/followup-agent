@@ -107,6 +107,7 @@ If a person says the money did not arrive, it goes back to "Disputed", because t
 - One setting says how many real seconds make one business day. The normal value is one hour. At 60 seconds, the full 10 days take 10 minutes.
 - Emails leave one at a time, about a minute apart in real time, with a little randomness. Many emails at once look like spam.
 - The next allowed time is saved before each email, so a crash, a restart or a start over cannot make the agent send faster.
+- With Composio, the agent reads the inbox once a minute, and always just before an email leaves. Composio counts every call. Its free plan has 20,000 normal calls a month, and 1,000 "proxy" calls, so the proxy is used only for sending.
 - If Gmail says "too many", the agent sends nothing for an hour. It still reads replies.
 - The clock can be paused, so a tester has time to type a reply.
 - A promise has passed when its whole day is over, in India time.

@@ -1,7 +1,11 @@
 """Gmail through Composio. The user signs in with Google there, so we never hold a password.
 
-Composio's proxy passes our request to the normal Gmail API:
-https://docs.composio.dev/reference/api-reference/tools/postToolsExecuteProxy
+Composio counts two kinds of calls, and the free plan allows far fewer of the second:
+- Tools, such as "list history". We read with these. https://docs.composio.dev/toolkits/gmail
+- The proxy, which passes our own request to Gmail. We only send with it, because the
+  send tool cannot set the headers that keep an email in its thread.
+  https://docs.composio.dev/reference/api-reference/tools/postToolsExecuteProxy
+Limits: https://composio.dev/pricing/platform
 """
 
 import base64
@@ -19,10 +23,12 @@ log = logging.getLogger(__name__)
 
 COMPOSIO = "https://backend.composio.dev/api/v3.1"
 OTHER_KEYS = ("ck_", "uak_")  # for personal use, and for the command line tool
+# A fixed version, so a change at Composio cannot change the answers we get.
+TOOLS = "20261216_01"
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 # Marks our saved position as a Gmail history number, not an IMAP one.
 HISTORY = 1
-TOO_BIG = 10_000_000
+TOO_BIG = 14_000_000  # letters of base64, about 10 MB of email
 
 
 class KeyRefused(LoginFailed):
@@ -104,21 +110,24 @@ class ComposioGmail:
         ComposioGmail.account = (self.s.composio_api_key, found[0])
         return found[0]
 
-    def _gmail(self, method: str, path: str, query: dict | None = None, body: dict | None = None,
-               account: tuple[str, str] | None = None) -> dict:
+    def _read(self, tool: str, account: tuple[str, str] | None = None, **arguments) -> dict:
+        """Run one of Composio's Gmail tools."""
+        result = self._call("POST", f"/tools/execute/GMAIL_{tool}",
+                            json=self._who(account) | {"version": TOOLS, "arguments": arguments})
+        data = result.get("data") or {}
+        if not result["successful"]:
+            self._fail(int(data.get("status_code") or 500), tool, data or result.get("error"))
+        return data
+
+    def _who(self, account: tuple[str, str] | None) -> dict:
         account_id, user_id = account or self._account()
-        ask = {"endpoint": GMAIL + path, "method": method, "connected_account_id": account_id,
-               "parameters": [{"name": k, "value": str(v), "type": "query"} for k, v in (query or {}).items()]}
-        if body is not None:
-            ask["body"] = body
-        if user_id:
-            ask["user_id"] = user_id
-        result = self._call("POST", "/tools/execute/proxy", json=ask)
-        if result["status"] == 401:
+        return {"connected_account_id": account_id} | ({"user_id": user_id} if user_id else {})
+
+    @staticmethod
+    def _fail(status: int, where: str, data):
+        if status == 401:
             raise LoginFailed("Gmail access has ended. Connect the account again in Settings")
-        if result["status"] >= 400:
-            raise GmailError(result["status"], f"{method} {path.split('/')[1]}", result.get("data"))
-        return result.get("data") or {}
+        raise GmailError(status, where, data)
 
     # --- connecting an account from the Set up page ---
 
@@ -157,7 +166,7 @@ class ComposioGmail:
         raise LoginFailed("The Google sign-in did not finish. Try again")
 
     def _address(self, account: tuple[str, str]) -> str:
-        return self._gmail("GET", "/profile", account=account)["emailAddress"].lower()
+        return self._read("GET_PROFILE", account)["emailAddress"].lower()
 
     # --- the four actions ---
 
@@ -165,7 +174,7 @@ class ComposioGmail:
         self.start()
 
     def start(self) -> Position:
-        me = self._gmail("GET", "/profile")
+        me = self._read("GET_PROFILE")
         if me["emailAddress"].lower() != self.s.agent_email:
             raise LoginFailed("The Gmail account in Composio is not the agent's address")
         return HISTORY, int(me["historyId"])
@@ -177,14 +186,14 @@ class ComposioGmail:
         page, last = {}, after[1]
         while True:
             try:
-                data = self._gmail("GET", "/history", {
-                    "startHistoryId": after[1], "historyTypes": "messageAdded", "labelId": "INBOX", **page})
+                data = self._read("LIST_HISTORY", start_history_id=str(after[1]),
+                                  history_types=["messageAdded"], label_id="INBOX", **page)
             except GmailError as error:
                 if error.status == 404:  # Gmail forgets old history after about a week
                     yield from self._recent()
                     return
                 raise
-            for record in data.get("history", []):
+            for record in data.get("history") or []:
                 last = max(last, int(record["id"]))
                 for added in record.get("messagesAdded", []):
                     if "INBOX" in added["message"].get("labelIds", ["INBOX"]):
@@ -193,17 +202,17 @@ class ComposioGmail:
                 # Move on even when nothing came, so the position never gets too old.
                 yield (HISTORY, max(last, int(data.get("historyId", last)))), None
                 return
-            page = {"pageToken": data["nextPageToken"]}
+            page = {"page_token": data["nextPageToken"]}
 
     def _recent(self) -> Iterator[tuple[Position, bytes | None]]:
         """Read the last 30 days again. Replies we already have are skipped later."""
         now, ids, page = self.start(), [], {}
         while True:
-            data = self._gmail("GET", "/messages", {"q": "in:inbox newer_than:30d", "maxResults": 100, **page})
-            ids += [m["id"] for m in data.get("messages", [])]
+            data = self._read("FETCH_EMAILS", query="in:inbox newer_than:30d", max_results=100, ids_only=True, **page)
+            ids += [m["messageId"] for m in data.get("messages") or []]
             if not data.get("nextPageToken"):
                 break
-            page = {"pageToken": data["nextPageToken"]}
+            page = {"page_token": data["nextPageToken"]}
         # The position moves only at the end, so a crash halfway starts this again.
         for message in reversed(ids):
             yield (0, 0), self._raw(message)
@@ -211,40 +220,46 @@ class ComposioGmail:
 
     def _raw(self, message: str) -> bytes | None:
         try:
-            small = self._gmail("GET", f"/messages/{message}", {"format": "metadata"})
-            if small.get("sizeEstimate", 0) > TOO_BIG:
-                # Keep the headers. With no text, it goes to a person.
-                msg = EmailMessage()
-                for h in small["payload"]["headers"]:
-                    if h["name"].lower() in {"from", "subject", "message-id", "in-reply-to", "references"}:
-                        msg[h["name"]] = h["value"].replace("\r", " ").replace("\n", " ")
-                return msg.as_bytes()
-            data = self._gmail("GET", f"/messages/{message}", {"format": "raw"})
+            raw = self._read("FETCH_MESSAGE_BY_MESSAGE_ID", message_id=message, format="raw").get("raw")
         except GmailError as error:
             if error.status == 404:  # deleted a moment ago
                 return None
-            raise
-        return base64.urlsafe_b64decode(data["raw"] + "=" * (-len(data["raw"]) % 4))
+            if error.too_fast or error.status >= 500:
+                raise
+            raw = None
+        if raw and len(raw) <= TOO_BIG:
+            return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4))
+        # Too big to read. Keep the headers. With no text, it goes to a person.
+        msg = EmailMessage()
+        for name, value in self._headers(message):
+            if name.lower() in {"from", "subject", "message-id", "in-reply-to", "references"}:
+                msg[name] = value.replace("\r", " ").replace("\n", " ")
+        return msg.as_bytes()
+
+    def _headers(self, message: str) -> list[tuple[str, str]]:
+        data = self._read("FETCH_MESSAGE_BY_MESSAGE_ID", message_id=message, format="metadata")
+        return [(h["name"], h["value"]) for h in data["payload"]["headers"]]
 
     def _real_id(self, message: str) -> str | None:
-        data = self._gmail("GET", f"/messages/{message}", {"format": "metadata", "metadataHeaders": "Message-ID"})
-        return next((h["value"].strip() for h in data.get("payload", {}).get("headers", [])
-                     if h["name"].lower() == "message-id"), None)
+        return next((value.strip() for name, value in self._headers(message) if name.lower() == "message-id"), None)
 
     def find_sent(self, email: dict) -> str | None:
         # By our ID first. Gmail may have changed it, so also by address, subject and time.
         since = int((email["created_at"] - timedelta(minutes=1)).timestamp())
         for q in (f"in:sent rfc822msgid:{email['message_id'].strip('<>')}",
                   f'in:sent to:{email["to_email"]} subject:"{email["subject"]}" after:{since}'):
-            found = self._gmail("GET", "/messages", {"q": q, "maxResults": 1}).get("messages")
+            found = self._read("FETCH_EMAILS", query=q, max_results=1, ids_only=True).get("messages")
             if found:
-                return self._real_id(found[0]["id"]) or email["message_id"]
+                return self._real_id(found[0]["messageId"]) or email["message_id"]
         return None
 
     def send(self, msg: EmailMessage) -> str:
         raw = base64.urlsafe_b64encode(msg.as_bytes()).decode()
         try:
-            sent = self._gmail("POST", "/messages/send", body={"raw": raw})
+            result = self._call("POST", "/tools/execute/proxy", json=self._who(None) | {
+                "endpoint": f"{GMAIL}/messages/send", "method": "POST", "body": {"raw": raw}})
+            if result["status"] >= 400:
+                self._fail(result["status"], "send", result.get("data"))
         except GmailError as error:
             if error.status == 400:
                 raise Refused("Gmail refused this email") from error
@@ -256,4 +271,4 @@ class ComposioGmail:
                 raise SlowDown("Composio asked us to slow down") from error
             raise
         # If this read fails, the email stays as "sending", and the next round finds it.
-        return self._real_id(sent["id"]) or str(msg["Message-ID"])
+        return self._real_id(result["data"]["id"]) or str(msg["Message-ID"])
