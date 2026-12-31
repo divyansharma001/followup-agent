@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { type InvoiceDetail, post, useLive } from "./api";
-import { Button, Field, Icon, Loading, Pill, Problem } from "./ui";
+import { Button, Field, Head, Icon, Loading, Pill, Problem } from "./ui";
 import { day, moment, money, plainAmount, toPaise } from "./words";
 
 const PROMISE: Record<string, string> = { active: "Open", kept: "Kept", passed: "Date passed", replaced: "Replaced by a newer one", cancelled: "Cancelled" };
@@ -18,13 +18,13 @@ export function Invoice({ number }: { number: string }) {
   return (
     <>
       <a className="back back-always" href="#/invoices"><Icon name="back" />All invoices</a>
-      <div className="page-head"><h1>{i.invoice_no}</h1><Pill status={i.status} /></div>
+      <Head title={i.invoice_no} extra={<Pill status={i.status} />} lead={`${i.customer}, due ${day(i.due_date)}`} />
       {error && <Problem>{error}</Problem>}
       {i.open_items.map((o) => (
         <p key={o.id} className="notice">{o.reason.replace(/\.$/, "")}. <a href={`#/attention/${o.id}`}>Decide now</a></p>
       ))}
 
-      <dl className="facts">
+      <dl className="facts card">
         <div><dt>Customer</dt><dd>{i.customer}</dd></div>
         <div><dt>Contact</dt><dd>{i.contact_name}<small>{i.contact_email}</small></dd></div>
         <div><dt>Unpaid</dt><dd>{money(i.unpaid_paise)}{i.unpaid_paise !== i.amount_paise && <small>of {money(i.amount_paise)}</small>}</dd></div>
@@ -35,7 +35,7 @@ export function Invoice({ number }: { number: string }) {
 
       <div className="split">
         <div>
-          <section>
+          <section className="card pad">
             <h2>Emails</h2>
             {!letters.length && <p className="muted">No emails yet.</p>}
             {letters.map((l) => (
@@ -49,16 +49,16 @@ export function Invoice({ number }: { number: string }) {
           </section>
         </div>
         <div>
-          {!!i.promises.length && <section>
+          {!!i.promises.length && <section className="card pad">
             <h2>Promises</h2>
             <ul className="lines">{i.promises.map((p, n) => <li key={n}><span>{money(p.amount_paise)} by {day(p.promised_date)}</span><small>{PROMISE[p.status]}</small></li>)}</ul>
           </section>}
-          {(!!i.payments.length || !ended) && <section>
+          {(!!i.payments.length || !ended) && <section className="card pad">
             <h2>Payments</h2>
             {!!i.payments.length && <ul className="lines">{i.payments.map((p, n) => <li key={n}><span>{money(p.amount_paise)}{!!p.tds_paise && ` + ${money(p.tds_paise)} TDS`}{p.note && <em>{p.note}</em>}</span><small>{moment(p.business_at)}</small></li>)}</ul>}
             {!ended && <Pay key={i.unpaid_paise} number={i.invoice_no} unpaid={i.unpaid_paise} onDone={refresh} />}
           </section>}
-          <section>
+          <section className="card pad">
             <h2>Activity</h2>
             <ol className="trail">
               {i.activity.map((a) => (

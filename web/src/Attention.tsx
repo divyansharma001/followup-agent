@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { type AppState, type InvoiceRow, type Item, post, useLive } from "./api";
-import { Button, Empty, Field, Icon, Loading, Problem } from "./ui";
+import { Button, Empty, Field, Head, Icon, ITEM_LOOK, Loading, Problem, STATUS_LOOK, Tile } from "./ui";
 import { day, GROUPS, isoDay, moment, money, plainAmount, PROGRESS, toPaise } from "./words";
 
 export function Attention({ state, now, openId, onChange }: { state: AppState; now: string; openId: number | null; onChange: () => void }) {
@@ -45,18 +45,15 @@ export function Attention({ state, now, openId, onChange }: { state: AppState; n
 
   return (
     <>
-      <div className="page-head">
-        <h1 ref={heading} tabIndex={-1}>{!data.length ? "Nothing needs you right now" : data.length === 1 ? "1 thing needs you" : `${data.length} things need you`}</h1>
-        <p className="lead">{money(state.unpaid_paise)} is unpaid across {invoices} invoices.{!!state.counts.chasing && (data.length ? " The agent is chasing the rest." : " The agent is chasing them.")}</p>
-        <p className="done" role="status">{done && <><Icon name="check" />{done}</>}</p>
-      </div>
+      <Head headingRef={heading} done={done} title={!data.length ? "Nothing needs you right now" : data.length === 1 ? "1 thing needs you" : `${data.length} things need you`}
+        lead={`${money(state.unpaid_paise)} is unpaid across ${invoices} invoices.`} />
       {error && <Problem>{error}</Problem>}
       <Progress counts={state.counts} />
       {!shown ? (
         <Empty title="Your list is clear">Cases appear here when a customer says they paid, disputes an invoice, misses a promise or does not reply.</Empty>
       ) : (
         <div className={`desk${open ? " desk-open" : ""}`}>
-          <nav className="queue" ref={queue} aria-label="Cases">
+          <nav className="queue card" ref={queue} aria-label="Cases">
             {GROUPS.map(([type, title]) => {
               const items = sorted.filter((i) => i.type === type);
               return items.length > 0 && (
@@ -66,6 +63,7 @@ export function Attention({ state, now, openId, onChange }: { state: AppState; n
                     {items.map((i) => (
                       <li key={i.id}>
                         <a href={`#/attention/${i.id}`} aria-current={i.id === shown.id ? "true" : undefined}>
+                          <Tile icon={ITEM_LOOK[i.type][0]} tone={ITEM_LOOK[i.type][1]} />
                           <span className="queue-name">{i.customer ?? i.from_email}</span>
                           <span className="queue-money">{i.unpaid_paise !== null && money(i.unpaid_paise)}</span>
                           <span className="queue-what">{i.invoice_no ? `${i.invoice_no}: ` : ""}{i.reply_text || i.reason}</span>
@@ -85,12 +83,12 @@ export function Attention({ state, now, openId, onChange }: { state: AppState; n
 }
 
 function Progress({ counts }: { counts: AppState["counts"] }) {
-  const parts = PROGRESS.filter(([s]) => counts[s]);
   return (
-    <div className="progress">
-      <div className="bar" aria-hidden="true">{parts.map(([s]) => <span key={s} className={`fill-${s}`} style={{ flexGrow: counts[s] }} />)}</div>
-      <ul>{parts.map(([s, words]) => <li key={s}><i className={`fill-${s}`} /><b>{counts[s]}</b> {words}</li>)}</ul>
-    </div>
+    <ul className="stats">
+      {PROGRESS.filter(([s]) => counts[s]).map(([s, words]) => (
+        <li key={s} className="card"><Tile icon={STATUS_LOOK[s][0]} tone={STATUS_LOOK[s][1]} /><span><b>{counts[s]}</b><small>{words}</small></span></li>
+      ))}
+    </ul>
   );
 }
 
@@ -112,9 +110,10 @@ function question(i: Item): string {
 
 function Case({ item, now, onDone }: { item: Item; now: string; onDone: (message: string) => Promise<void> }) {
   return (
-    <article className="case">
+    <article className="case card">
       <a className="back" href="#/attention"><Icon name="back" />All cases</a>
       <header>
+        <Tile icon={ITEM_LOOK[item.type][0]} tone={ITEM_LOOK[item.type][1]} />
         <h2>{question(item)}</h2>
         {item.invoice_no && (
           <p className="case-facts">

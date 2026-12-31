@@ -11,6 +11,7 @@ from datetime import datetime
 
 import httpx
 import openai
+import psycopg
 from pydantic import ValidationError
 
 from app import clock, inbox, intake, mailbox, understand
@@ -20,6 +21,7 @@ from app.inbox import plain_address
 from app.playbook import Playbook, fill
 
 ONE_START = 4209
+ONE_AT_A_TIME = 4210  # a round of the agent, or a start over, never both
 OPENROUTER = "https://openrouter.ai/api/v1"
 
 
@@ -200,10 +202,17 @@ def start(conn, s: Settings) -> int:
                 raise Problem("file", str(error)) from error
 
 
-def start_over(conn) -> None:
+def start_over(conn, wait_seconds: int = 90) -> None:
     """Forget everything that happened. Connections stay."""
-    conn.execute("TRUNCATE clock, inbox_position, customers, invoices, sent_emails, replies, reply_invoices,"
-                 " reply_actions, promises, payments, attention_items, activity RESTART IDENTITY")
+    with conn.transaction():
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{wait_seconds}s",))
+        try:
+            # If the agent is in the middle of sending, let it finish first.
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (ONE_AT_A_TIME,))
+        except psycopg.errors.LockNotAvailable as error:
+            raise Problem("file", "The agent is still busy. Try again in a minute.") from error
+        conn.execute("TRUNCATE clock, inbox_position, customers, invoices, sent_emails, replies, reply_invoices,"
+                     " reply_actions, promises, payments, attention_items, activity RESTART IDENTITY")
 
 
 # --- what the page shows ----------------------------------------------------
@@ -234,7 +243,7 @@ def show(conn, s: Settings, base: Settings, book: Playbook) -> dict:
         "file": {"invoices": len(rows), "customers": len({r.customer for r in rows}),
                  "total_paise": sum(r.amount_paise for r in rows), "problem": problem},
         "preview": preview,
-        "days": [step.day for step in book.steps],
+        "steps": [{"name": step.name, "day": step.day} for step in book.steps],
         "seconds_per_day": running["seconds_per_day"] if running else s.seconds_per_day,
         "wait_days": s.wait_after_last_step_days,
         "start_now": s.business_start is None,

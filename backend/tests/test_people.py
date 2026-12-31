@@ -24,6 +24,19 @@ def press(web, no, action, status=200, kind=None, **more):
     return r.json()
 
 
+def test_dashboard(world, web):
+    world.start()
+    world.says("By 30 December", promise("INV-101", day="2026-12-30"), to_invoice="INV-101")
+    world.says("Paid", act("says_paid", "INV-141"), to_invoice="INV-141")
+    d = web.get("/api/dashboard").json()
+    assert (d["emails"], d["replies"]) == (43, 2)
+    assert d["promises"] == [dict(date="2026-12-30", paise=75090_00, invoices=["INV-101"], customers=["Sharma Traders"])]
+    assert d["plans"] == [dict(date="2026-12-24", count=41, invoice_no="INV-102", step="Follow-up")]
+    assert d["customers"][0] == dict(name="Annapurna Foods", unpaid_paise=12_72_240_00, needs_you=True,
+                                     statuses=["chasing", "chasing", "waiting_confirmation"])
+    assert {r["event"] for r in d["latest"]} >= {"Promise recorded", "Sent to a person"}
+
+
 def test_says_paid_then_confirmed(world, web):
     world.start()
     world.says("Paid", act("says_paid", "INV-141"), to_invoice="INV-141")

@@ -14,6 +14,7 @@ const show = (options: Intl.DateTimeFormatOptions) => {
 };
 export const day = show({ day: "numeric", month: "short", year: "numeric" });
 export const shortDay = show({ day: "numeric", month: "short" });
+export const weekDay = show({ weekday: "short", day: "numeric", month: "short" });
 export const time = show({ hour: "2-digit", minute: "2-digit" });
 export const fullDay = show({ weekday: "long", day: "numeric", month: "long", year: "numeric" });
 export const moment = (value: string) => `${shortDay(value)}, ${time(value)}`;
@@ -29,15 +30,15 @@ export const STATUS: Record<Status, string> = {
   closed: "Closed",
 };
 
-/** How the invoices are doing, in the order the bar shows them. */
+/** In the order the Needs attention page counts them. */
 export const PROGRESS: [Status, string][] = [
-  ["chasing", "being chased"],
-  ["promised", "promised"],
-  ["waiting_confirmation", "say paid"],
-  ["disputed", "disputed"],
-  ["needs_decision", "need a decision"],
-  ["paid", "paid"],
-  ["closed", "closed"],
+  ["chasing", "Being chased"],
+  ["promised", "Promised"],
+  ["waiting_confirmation", "Say paid"],
+  ["disputed", "Disputed"],
+  ["needs_decision", "To decide"],
+  ["paid", "Paid"],
+  ["closed", "Closed"],
 ];
 
 /** In the order a person should work through them: money first. */
@@ -60,3 +61,12 @@ export function toPaise(text: string): number | null {
 }
 export const plainAmount = (paise: number) =>
   new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(paise / 100);
+
+const TITLES: Partial<Record<ItemType, string>> = { says_paid: "Says paid", dispute: "Disputes the invoice", promise_passed: "Missed the promised date", no_clear_answer: "No clear answer", unread_reply: "Reply was unclear", send_failed: "Email not delivered", request: "Asks for something" };
+export const itemTitle = (type: ItemType) => TITLES[type] ?? "No reply";
+
+export const daysBetween = (from: string, to: string) => Math.max(0, Math.round((Date.parse(isoDay(to)) - Date.parse(isoDay(from))) / 86400000));
+
+/** 10,00,000 is ₹10L. For chart scales only. */
+export const shortMoney = (rupees: number) =>
+  rupees >= 1e7 ? `₹${rupees / 1e7}Cr` : rupees >= 1e5 ? `₹${rupees / 1e5}L` : rupees >= 1000 ? `₹${rupees / 1000}K` : `₹${rupees}`;

@@ -45,7 +45,7 @@ If you prefer a file, copy [.env.example](.env.example) to `.env` before you sta
 
 ### 3. Reply as a customer
 
-1. In Settings, pause the test clock, so you have time to type.
+1. In the side menu, pause the test clock (on a phone it is in Settings), so you have time to type.
 2. Open the customer inbox and reply to any reminder. [sample_replies.md](sample_replies.md) has 41 replies to copy.
 3. Watch "Needs attention" and "Activity". The agent reads the reply within seconds, even while the clock is paused.
 4. Start the clock again, or skip a day, to see what happens next.

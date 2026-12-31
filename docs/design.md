@@ -37,7 +37,7 @@ flowchart TB
 | AI | Reads a reply and returns what it means. It cannot send emails or change data |
 | Postgres | Holds all facts and history |
 | API | Gives the web page its data, and saves what a person decides |
-| Web page | Needs attention, All invoices, Activity |
+| Web page | Dashboard, Needs attention, All invoices, Activity, Settings |
 
 - Gmail is reached with an app password or through Composio. The rest of the app does not know which.
 - The worker reads replies before it sends emails, so a fresh promise stops today's reminder.

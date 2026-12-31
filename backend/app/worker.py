@@ -30,6 +30,21 @@ def _round(conn, s: Settings, book: playbook.Playbook, reader: act.Reader, mail:
         log.info("Replies saved: %s. Emails sent: %s", replies, sent)
 
 
+def take_turn(conn, book: playbook.Playbook) -> bool:
+    """One round, if a person has pressed Start. "Start over" waits until it is finished."""
+    conn.execute("SELECT pg_advisory_lock(%s)", (setup.ONE_AT_A_TIME,))
+    try:
+        if not setup.started(conn):
+            return False
+        # Read again each round, so a change in the workspace works at once.
+        s = setup.current(conn, get_settings())
+        run_once(conn, s, book, lambda c: understand.ask(c, s))
+        return True
+    finally:
+        if not conn.closed:
+            conn.execute("SELECT pg_advisory_unlock(%s)", (setup.ONE_AT_A_TIME,))
+
+
 def report(problem: str | None = None) -> None:
     """Tell the workspace the agent is alive, and what is wrong if something is."""
     try:
@@ -58,12 +73,7 @@ def main() -> None:
                 conn.execute("SELECT pg_advisory_lock(%s)", (ONLY_ONE_WORKER,))
                 db.create_tables(conn)
                 while True:
-                    # Nothing happens until a person presses Start in the workspace.
-                    started = setup.started(conn)
-                    if started:
-                        # Read again each round, so a change in the workspace works at once.
-                        s = setup.current(conn, get_settings())
-                        run_once(conn, s, book, lambda c: understand.ask(c, s))
+                    started = take_turn(conn, book)
                     report()
                     time.sleep(wait if started else 1)
         except Exception as error:

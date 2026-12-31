@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { Activity } from "./Activity";
 import { type AppState, useLive } from "./api";
 import { Attention } from "./Attention";
+import { dayLength } from "./connections";
+import { Dashboard } from "./Dashboard";
 import { Invoice } from "./Invoice";
 import { Invoices } from "./Invoices";
 import { Settings } from "./Settings";
 import { Setup } from "./Setup";
-import { Empty, Loading } from "./ui";
-import { moment, shortDay } from "./words";
+import { Icon, type IconName, Loading, useClock } from "./ui";
+import { shortDay, time, weekDay } from "./words";
 
 function useRoute() {
   const read = () => location.hash.replace(/^#\/?/, "").split("/");
@@ -20,11 +22,12 @@ function useRoute() {
   return route;
 }
 
-const PAGES = [
-  { id: "attention", label: "Needs attention" },
-  { id: "invoices", label: "All invoices" },
-  { id: "activity", label: "Activity" },
-  { id: "settings", label: "Settings" },
+const PAGES: { id: string; label: string; short: string; icon: IconName }[] = [
+  { id: "home", label: "Dashboard", short: "Home", icon: "home" },
+  { id: "attention", label: "Needs attention", short: "Decide", icon: "inbox" },
+  { id: "invoices", label: "All invoices", short: "Invoices", icon: "file" },
+  { id: "activity", label: "Activity", short: "Activity", icon: "pulse" },
+  { id: "settings", label: "Settings", short: "Settings", icon: "gear" },
 ];
 
 export function App() {
@@ -45,14 +48,14 @@ function BackFromGoogle({ status }: { status: string | null }) {
 }
 
 const Logo = () => (
-  <svg className="logo" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="7" /><path d="M7 9.5h14V19H7zM7.5 10l6.5 5 6.5-5" /></svg>
+  <svg className="logo" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="9" /><path d="M7 9.5h14V19H7zM7.5 10l6.5 5 6.5-5" /></svg>
 );
 
 function Workspace() {
-  const [page, id] = useRoute();
+  const [page, id, name] = useRoute();
   const { data: state, error, refresh } = useLive<AppState>("/state", 2000);
-  const tab = !state?.loaded ? "setup" : PAGES.some((p) => p.id === page) ? page! : "attention";
-  const pages = state?.loaded ? PAGES : state ? [{ id: "setup", label: "Set up" }] : [];
+  const tab = !state?.loaded ? "setup" : PAGES.some((p) => p.id === page) ? page! : "home";
+  const pages = state?.loaded ? PAGES : state ? [{ id: "setup", label: "Set up", short: "Set up", icon: "spark" as const }] : [];
 
   const trouble = error
     ?? (state?.agent === "stopped" ? "The agent has stopped. No emails are being sent or read. Start the worker again."
@@ -61,44 +64,48 @@ function Workspace() {
   return (
     <div className="shell">
       <header className="side">
-        <a className="brand" href={`#/${tab}`}><Logo />Follow-up agent</a>
+        <a className="brand" href={`#/${tab}`}><Logo />Follow-up</a>
         <nav aria-label="Pages">
           {pages.map((p) => (
             <a key={p.id} href={`#/${p.id}`} aria-current={tab === p.id ? "page" : undefined}>
-              {p.label}{p.id === "attention" && !!state?.attention && <span className="badge">{state.attention}</span>}
+              <Icon name={p.icon} /><span className="long">{p.label}</span><span className="short" aria-hidden="true">{p.short}</span>{p.id === "attention" && !!state?.attention && <span className="badge">{state.attention}</span>}
             </a>
           ))}
         </nav>
-        {state && <Status state={state} />}
+        {state && <Status state={state} onChange={refresh} />}
       </header>
       <div className="page">
         {trouble && <div className="banner" role="alert">{trouble}{state?.loaded && state.agent === "problem" && !error && <> <a href="#/settings">Open settings</a></>}</div>}
         <main>
           {!state ? <Loading />
-            : tab === "setup" ? <Setup onStart={async () => { await refresh(); location.hash = "#/attention"; }} />
-            : tab === "invoices" ? (id ? <Invoice key={id} number={decodeURIComponent(id)} /> : <Invoices />)
+            : tab === "setup" ? <Setup onStart={async () => { await refresh(); location.hash = "#/home"; }} />
+            : tab === "invoices" ? id ? (id === "of" ? <Invoices key={name} customer={decodeURIComponent(name ?? "")} /> : <Invoice key={id} number={decodeURIComponent(id)} />) : <Invoices />
             : tab === "activity" ? <Activity />
             : tab === "settings" ? <Settings state={state} onChange={refresh} />
-            : state.now ? <Attention state={state} now={state.now} openId={Number(id) || null} onChange={refresh} />
-            : <Empty title="One moment">The invoices are loading.</Empty>}
+            : !state.now ? <Loading />
+            : tab === "attention" ? <Attention state={state} now={state.now} openId={Number(id) || null} onChange={refresh} />
+            : <Dashboard state={state} now={state.now} />}
         </main>
       </div>
     </div>
   );
 }
 
-function Status({ state }: { state: AppState }) {
-  if (!state.loaded) return <div className="status"><strong>Not started</strong><span>No emails sent</span></div>;
-  const bad = state.agent === "stopped" || state.agent === "problem";
+function Status({ state, onChange }: { state: AppState; onChange: () => Promise<void> }) {
+  const clock = useClock(state, onChange);
+  if (!state.loaded) return <div className="status"><small>Agent</small><strong>Not started</strong><span>No emails sent</span></div>;
   const next = !state.next_email_at ? "No emails planned"
     : state.next_email_at <= state.now! ? "Sending emails now" : `Next email ${shortDay(state.next_email_at)}`;
   return (
     <div className="status">
-      <strong><i className={bad ? "dot dot-bad" : state.paused ? "dot dot-wait" : "dot"} />
-        {bad ? "Agent needs help" : state.agent === "starting" ? "Agent is starting" : state.paused ? "Clock is paused" : "Agent is running"}</strong>
-      <span className="status-mail" title={state.agent_email}>{state.agent_email}</span>
-      <span>{moment(state.now!)}</span>
-      <span>{next}</span>
+      <small>Test clock{state.paused ? ", paused" : ""}</small>
+      <strong>{weekDay(state.now!)}</strong>
+      <span>{time(state.now!)}<span className="status-more">. {state.paused ? next : `A day lasts ${dayLength(state.seconds_per_day!)}`}</span></span>
+      <div>
+        <button type="button" disabled={clock.busy} onClick={clock.toggle}><Icon name={state.paused ? "play" : "pause"} />{state.paused ? "Start" : "Pause"}</button>
+        <button type="button" disabled={clock.busy} aria-label="Skip 1 day" onClick={clock.skip}><Icon name="skip" />1 day</button>
+      </div>
+      {clock.error && <p role="alert">{clock.error}</p>}
     </div>
   );
 }

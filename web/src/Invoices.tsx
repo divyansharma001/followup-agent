@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { type InvoiceRow, type Status, useLive } from "./api";
-import { Choices, Empty, Loading, Pill, Problem, Search } from "./ui";
+import { Choices, Empty, Head, Loading, Pill, Problem } from "./ui";
 import { day, money, shortDay, STATUS } from "./words";
 
 const STEPS = ["Reminder", "Follow-up", "Final notice"];
@@ -19,10 +19,10 @@ function next(i: InvoiceRow): string {
   }
 }
 
-export function Invoices() {
+export function Invoices({ customer = "" }: { customer?: string }) {
   const { data, error } = useLive<InvoiceRow[]>("/invoices");
   const [status, setStatus] = useState<Status | "all">("all");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(customer);
   if (!data) return error ? <Problem>{error}</Problem> : <Loading rows={12} />;
 
   const words = search.trim().toLowerCase();
@@ -33,20 +33,16 @@ export function Invoices() {
 
   return (
     <>
-      <div className="page-head">
-        <h1>All invoices</h1>
-        <p className="lead">{rows.length} {rows.length === 1 ? "invoice" : "invoices"}, {money(total)} still owed</p>
-      </div>
+      <Head title="All invoices" lead={`${rows.length} ${rows.length === 1 ? "invoice" : "invoices"}, ${money(total)} still owed.`} filter={{ value: search, onChange: setSearch }} />
       {error && <Problem>{error}</Problem>}
       <div className="tools">
         <Choices label="Filter by status" value={status} onChange={setStatus} options={[
           { id: "all", label: "All", count: found.length },
           ...(Object.keys(STATUS) as Status[]).filter((s) => count(s) || s === status).map((s) => ({ id: s, label: STATUS[s], count: count(s) })),
         ]} />
-        <Search label="Search customer or invoice" value={search} onChange={setSearch} />
       </div>
       {!rows.length ? <Empty title="No invoices match">Try another status or a different search.</Empty> : (
-        <table className="sheet">
+        <div className="card sheet-card"><table className="sheet">
           <thead><tr><th>Invoice</th><th>Customer</th><th className="num">Unpaid</th><th>Due</th><th>Status</th><th>What happens next</th></tr></thead>
           <tbody>
             {rows.map((i) => (
@@ -60,7 +56,7 @@ export function Invoices() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </>
   );

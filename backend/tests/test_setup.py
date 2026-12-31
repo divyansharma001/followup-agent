@@ -5,7 +5,7 @@ import openai
 import pytest
 from fastapi.testclient import TestClient
 
-from app import api, clock, composio, mailbox, setup, understand
+from app import api, clock, composio, db, mailbox, setup, understand, worker
 from app.config import Settings
 from app.understand import Finding, Reading
 from test_composio import PretendGmail
@@ -211,6 +211,23 @@ def test_start_over_keeps_the_connections(world, web):
     world.tick()
     assert world.one("SELECT count(*) n FROM sent_emails")["n"] == 43
     assert world.one("SELECT count(*) n FROM replies")["n"] == 0
+
+
+def test_start_over_waits_for_the_agent_to_finish(world, web, monkeypatch):
+    begin(world, web)
+    busy = []
+
+    def during_the_round(*_):
+        with db.connect() as other:
+            with pytest.raises(setup.Problem, match="still busy"):
+                setup.start_over(other, wait_seconds=1)
+        busy.append(True)
+    monkeypatch.setattr(worker, "run_once", during_the_round)
+    monkeypatch.setattr(worker, "get_settings", lambda: world.blank)
+    assert worker.take_turn(world.conn, world.book) is True and busy
+    assert setup.started(world.conn)
+    ok(web, "start-over")
+    assert worker.take_turn(world.conn, world.book) is False  # nothing to do until Start
 
 
 def test_other_websites_cannot_use_it(world, web):

@@ -226,6 +226,39 @@ def attention(conn: Conn) -> list[dict]:
     return rows
 
 
+@app.get("/api/dashboard")
+def dashboard(conn: Conn) -> dict:
+    """The home page. Everything here is also on another page, in more detail."""
+    rows = lambda sql, *args: conn.execute(sql, args).fetchall()
+    promises = rows("SELECT p.promised_date AS date, sum(p.amount_paise)::bigint AS paise,"
+                    " array_agg(DISTINCT p.invoice_no ORDER BY p.invoice_no) AS invoices,"
+                    " array_agg(DISTINCT c.name ORDER BY c.name) AS customers"
+                    " FROM promises p JOIN invoices i USING (invoice_no) JOIN customers c ON c.id=i.customer_id"
+                    " WHERE p.status='active' GROUP BY 1 ORDER BY 1")
+    # What the agent will do by itself, day by day. After the last email comes a person.
+    plans = rows("SELECT (next_action_at AT TIME ZONE 'Asia/Kolkata')::date AS date, steps_sent, count(*) AS n,"
+                 " min(invoice_no) AS invoice_no FROM invoices WHERE status='chasing' GROUP BY 1, 2 ORDER BY 1, 2")
+    customers = rows(f"SELECT c.name, sum({UNPAID})::bigint AS unpaid_paise,"
+                     " array_agg(i.status::text ORDER BY i.status, i.invoice_no) AS statuses,"
+                     " EXISTS (SELECT 1 FROM attention_items a JOIN invoices i2 USING (invoice_no)"
+                     "   WHERE i2.customer_id=c.id AND a.resolved_at IS NULL) AS needs_you"
+                     " FROM customers c JOIN invoices i ON i.customer_id=c.id WHERE i.status NOT IN ('paid','closed')"
+                     " GROUP BY c.id ORDER BY 2 DESC, 1 LIMIT 4")
+    done = conn.execute("SELECT (SELECT count(*) FROM sent_emails WHERE status='sent') AS emails,"
+                        " (SELECT count(*) FROM replies WHERE status='done') AS replies").fetchone()
+    return done | {
+        "promises": promises,
+        "plans": [dict(date=p["date"], count=p["n"], invoice_no=p["invoice_no"],
+                       step=BOOK.steps[p["steps_sent"]].name if p["steps_sent"] < len(BOOK.steps) else None)
+                  for p in plans],
+        "customers": customers,
+        "latest": rows("SELECT a.id, a.event, a.reason, a.invoice_no, a.business_at, c.name AS customer"
+                       " FROM activity a LEFT JOIN invoices i USING (invoice_no) LEFT JOIN customers c ON c.id=i.customer_id"
+                       " WHERE a.event NOT IN ('Chasing stopped', 'Chasing started', 'Status changed', 'Reply received')"
+                       " ORDER BY a.id DESC LIMIT 4"),
+    }
+
+
 class Decision(BaseModel):
     action: Literal["received", "not_received", "resolved", "resume", "close", "promise", "done", "assign", "dismiss"]
     note: str = Field("", max_length=1000)

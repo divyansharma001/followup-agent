@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { type ActivityRow, get, useLive } from "./api";
-import { Button, Choices, Empty, Loading, Problem, Search } from "./ui";
+import { Button, Choices, Empty, Head, Loading, Problem } from "./ui";
 import { fullDay, isoDay, time } from "./words";
 
 type Kind = "all" | "emails" | "replies" | "handovers" | "person";
@@ -21,13 +21,12 @@ export function Activity() {
 
   return (
     <>
-      <div className="page-head"><h1>Activity</h1><p className="lead">Everything the agent and people did, and why.</p></div>
+      <Head title="Activity" lead="Everything the agent and people did, and why." filter={{ value: typed, onChange: setTyped }} />
       <div className="tools">
         <Choices label="Filter activity" value={kind} onChange={setKind} options={[
           { id: "all", label: "All" }, { id: "emails", label: "Emails sent" }, { id: "replies", label: "Replies" },
           { id: "handovers", label: "Sent to a person" }, { id: "person", label: "Done by a person" },
         ]} />
-        <Search label="Search customer or invoice" value={typed} onChange={setTyped} />
       </div>
       <Feed key={query.toString()} query={query.toString()} />
     </>
@@ -73,7 +72,7 @@ function Feed({ query }: { query: string }) {
       {days.map(([d, list]) => (
         <section key={d} className="feed">
           <h2>{fullDay(d)}</h2>
-          <ol>
+          <ol className="card">
             {list.map((r) => (
               <li key={r.id}>
                 <time>{time(r.business_at)}</time>

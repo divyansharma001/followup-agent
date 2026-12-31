@@ -30,7 +30,7 @@ export interface SetupState {
   ai: { ready: boolean; model: string; key_end: string | null };
   file: { invoices: number; customers: number; total_paise: number; problem: string | null };
   preview: { subject: string; body: string } | null;
-  days: number[];
+  steps: { name: string; day: number }[];
   seconds_per_day: number;
   wait_days: number;
   start_now: boolean;
@@ -58,6 +58,15 @@ export interface Item {
   attachments: string[] | null;
   claimed_paise: number | null;
   suggested_tds_paise: number;
+}
+
+export interface DashboardData {
+  emails: number;
+  replies: number;
+  promises: { date: string; paise: number; invoices: string[]; customers: string[] }[];
+  plans: { date: string; count: number; invoice_no: string; step: string | null }[];
+  customers: { name: string; unpaid_paise: number; statuses: Status[]; needs_you: boolean }[];
+  latest: ActivityRow[];
 }
 
 export interface InvoiceRow {
