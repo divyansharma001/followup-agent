@@ -174,7 +174,7 @@ export function AIForm({ first, onDone }: FormProps) {
 }
 
 const DAY_LENGTHS: [number, string][] = [
-  [30, "30 seconds"], [60, "1 minute, for testing"], [300, "5 minutes"], [3600, "1 hour"], [86400, "24 hours, real time"],
+  [30, "30 seconds"], [60, "1 minute, quick demo"], [300, "5 minutes"], [3600, "1 hour"], [86400, "24 hours, real time"],
 ];
 export const dayLength = (seconds: number) =>
   DAY_LENGTHS.find(([s]) => s === seconds)?.[1].split(",")[0] ?? `${seconds} seconds`;
@@ -184,6 +184,26 @@ export function DayLength({ value, onChange }: { value: number; onChange: (secon
   return (
     <Field label="One business day lasts">
       {(id) => <select id={id} value={value} onChange={(e) => onChange(Number(e.target.value))}>
+        {options.map(([s, label]) => <option key={s} value={s}>{label}</option>)}
+      </select>}
+    </Field>
+  );
+}
+
+const GAPS: [number, string][] = [[5, "5 seconds, quick demo"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"], [300, "5 minutes"]];
+export const gapLength = (seconds: number) => GAPS.find(([s]) => s === seconds)?.[1].split(",")[0] ?? `${seconds} seconds`;
+
+/** How long this many emails take, one at a time. */
+export const sendingTime = (emails: number, gap: number) => {
+  const minutes = Math.max(1, Math.round((Math.max(0, emails - 1) * gap) / 60));
+  return minutes === 1 ? "1 minute" : minutes < 100 ? `${minutes} minutes` : `${Math.round(minutes / 6) / 10} hours`;
+};
+
+export function EmailGap({ value, onChange }: { value: number; onChange: (seconds: number) => void }) {
+  const options = GAPS.some(([s]) => s === value) ? GAPS : [[value, gapLength(value)] as [number, string], ...GAPS];
+  return (
+    <Field label="Time between emails" hint="Real time, a little more or less each time. Slower is safer for your Gmail.">
+      {(id, h) => <select id={id} aria-describedby={h} value={value} onChange={(e) => onChange(Number(e.target.value))}>
         {options.map(([s, label]) => <option key={s} value={s}>{label}</option>)}
       </select>}
     </Field>

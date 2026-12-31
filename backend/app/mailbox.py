@@ -29,6 +29,10 @@ class Refused(RuntimeError):
     """This one email can never be delivered."""
 
 
+class SlowDown(RuntimeError):
+    """We sent too much. Every new try makes it worse, so wait."""
+
+
 class Mail(Protocol):
     def check(self) -> None:
         """Prove that reading and sending are allowed. Raises LoginFailed."""
@@ -153,8 +157,9 @@ class PasswordMail:
         except (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError) as error:
             codes = ([c for c, _ in error.recipients.values()]
                      if isinstance(error, smtplib.SMTPRecipientsRefused) else [error.smtp_code])
-            if any(c < 500 for c in codes):
-                raise  # "try later"
+            # 4xx means "try later". 5.4.5 is Gmail's daily limit.
+            if any(c < 500 for c in codes) or "5.4.5" in str(error):
+                raise SlowDown("The mail server asked us to slow down") from error
             raise Refused("The mail server refused this email") from error
         return str(msg["Message-ID"])
 

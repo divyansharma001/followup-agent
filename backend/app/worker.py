@@ -4,10 +4,11 @@ import imaplib
 import logging
 import smtplib
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from app import act, db, inbox, mailbox, outbox, playbook, setup, understand
+from app import act, clock, db, inbox, mailbox, outbox, playbook, setup, understand
 from app.composio import ComposioError, GmailError
 from app.config import Settings, get_settings
 
@@ -45,6 +46,16 @@ def take_turn(conn, book: playbook.Playbook) -> bool:
             conn.execute("SELECT pg_advisory_unlock(%s)", (setup.ONE_AT_A_TIME,))
 
 
+def slowed_down(conn) -> str | None:
+    """Tell the person when Gmail made us wait. The normal pause between emails is not news."""
+    s = get_settings()
+    until = outbox.wait_until(conn, s)
+    normal = timedelta(seconds=setup.current(conn, s).seconds_between_emails * 1.25)
+    if until is None or until - datetime.now(timezone.utc) <= normal:
+        return None
+    return f"Gmail asked us to slow down. Emails start again at {until.astimezone(clock.INDIA):%H:%M} India time"
+
+
 def report(problem: str | None = None) -> None:
     """Tell the workspace the agent is alive, and what is wrong if something is."""
     try:
@@ -74,7 +85,7 @@ def main() -> None:
                 db.create_tables(conn)
                 while True:
                     started = take_turn(conn, book)
-                    report()
+                    report(slowed_down(conn))
                     time.sleep(wait if started else 1)
         except Exception as error:
             log.exception("This round failed. Trying again in %s seconds", wait)

@@ -19,7 +19,7 @@ class World:
         run = uuid.uuid4().hex[:8]
         self.conn = conn
         self.s = Settings(agent_email=f"agent{run}@test.local", customer_inbox=f"buyer{run}@test.local",
-                          business_start="2026-12-21T09:00:00+05:30", max_emails_per_round=100)
+                          business_start="2026-12-21T09:00:00+05:30", seconds_between_emails=0)
         self.book = playbook.load()
         self.answers = {}  # reply text -> what the pretend AI says
         self.asked = []

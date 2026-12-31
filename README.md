@@ -37,8 +37,13 @@ The page asks for four things, and tries each one before it moves on:
 4. **Review:** see the first email and choose how fast time runs.
 
 Nothing is sent until you press **Start**.
-Then the first 43 emails go out, 10 at a time.
-One business day takes 60 seconds, so the full cycle takes about 10 minutes.
+Then the first 43 emails go out one at a time, about a minute apart, so your Gmail does not look like a spammer.
+If Gmail still asks the agent to slow down, it sends nothing for an hour and says so on the page.
+
+One business day takes an hour.
+To see more at once, press "1 day" in the side menu to skip ahead.
+**For a quick demo**, choose 5 seconds between emails and 1 minute per business day before you press Start.
+The full cycle then takes about 20 minutes.
 
 You can change all of this later in Settings.
 If you prefer a file, copy [.env.example](.env.example) to `.env` before you start the app.

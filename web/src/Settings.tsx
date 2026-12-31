@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import { type AppState, post, type SetupState, useLive } from "./api";
-import { aiName, AIForm, DayLength, dayLength, InboxForm, MailForm } from "./connections";
+import { AIForm, aiName, dayLength, DayLength, EmailGap, gapLength, InboxForm, MailForm } from "./connections";
 import { Button, Field, Head, Icon, type IconName, Loading, Problem, Tile, type Tone, useClock } from "./ui";
 import { moment } from "./words";
 
@@ -35,7 +35,7 @@ export function Settings({ state, onChange }: { state: AppState; onChange: () =>
         <InboxForm setup={setup} onDone={done("Test inbox saved")} />)}
       {row("ai", "spark", "sand", "AI", `${aiName(setup.ai.model)}${setup.ai.key_end ? `, key ending in ${setup.ai.key_end}` : ""}`, "Replace key",
         <AIForm setup={setup} onDone={done("AI key saved")} />)}
-      {row("timing", "calendar", "peach", "Follow-up timing", `Emails go out on day ${days}. A person takes over ${setup.wait_days} ${setup.wait_days === 1 ? "day" : "days"} after the last one.`, "Change",
+      {row("timing", "calendar", "peach", "Follow-up timing", `Emails go out on day ${days}. A person takes over ${setup.wait_days} ${setup.wait_days === 1 ? "day" : "days"} after the last one. Emails leave one at a time, about ${gapLength(setup.seconds_between_emails)} apart.`, "Change",
         <Timing setup={setup} onDone={done("Timing saved")} />)}
       <Clock state={state} onChange={onChange} />
       {row("over", "restart", "rose", "Start over", "Deletes every reply, decision and history. Your connections stay.", "Start over",
@@ -47,16 +47,18 @@ export function Settings({ state, onChange }: { state: AppState; onChange: () =>
 
 function Timing({ setup, onDone }: { setup: SetupState; onDone: () => Promise<void> }) {
   const [seconds, setSeconds] = useState(setup.seconds_per_day);
+  const [gap, setGap] = useState(setup.seconds_between_emails);
   const [wait, setWait] = useState(String(setup.wait_days));
   const [error, setError] = useState<string | null>(null);
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (!/^\d{1,2}$/.test(wait.trim()) || Number(wait) > 60) return setError("Enter a whole number of days, from 0 to 60.");
-    try { await post("/setup/timing", { seconds_per_day: seconds, wait_days: Number(wait) }); await onDone(); }
+    try { await post("/setup/timing", { seconds_per_day: seconds, seconds_between_emails: gap, wait_days: Number(wait) }); await onDone(); }
     catch (x) { setError((x as Error).message); }
   };
   return (
     <form className="form" onSubmit={save}>
+      <EmailGap value={gap} onChange={setGap} />
       <DayLength value={seconds} onChange={setSeconds} />
       <Field label="Days to wait after the last email" hint="Then a person takes over. It applies to last emails sent from now on.">
         {(id, h) => <input id={id} inputMode="numeric" aria-describedby={h} value={wait} onChange={(e) => setWait(e.target.value)} />}

@@ -104,7 +104,10 @@ If a person says the money did not arrive, it goes back to "Disputed", because t
 
 - The playbook days are 0, 3 and 7, read from `playbook.json`.
 - After the final notice, the agent waits 3 more days, then hands the invoice to a person. The assignment leaves this wait open, so it is a setting.
-- One setting says how many real seconds make one business day. At 60 seconds, the full 10 days take 10 minutes.
+- One setting says how many real seconds make one business day. The normal value is one hour. At 60 seconds, the full 10 days take 10 minutes.
+- Emails leave one at a time, about a minute apart in real time, with a little randomness. Many emails at once look like spam.
+- The next allowed time is saved before each email, so a crash, a restart or a start over cannot make the agent send faster.
+- If Gmail says "too many", the agent sends nothing for an hour. It still reads replies.
 - The clock can be paused, so a tester has time to type a reply.
 - A promise has passed when its whole day is over, in India time.
 

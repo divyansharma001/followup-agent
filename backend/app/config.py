@@ -36,13 +36,18 @@ class Settings(BaseSettings):
     imap_port: int = 993
     mail_security: Literal["ssl", "none"] = "ssl"
 
-    seconds_per_day: int = Field(60, gt=0)
+    # At one hour, all the first emails leave on the same business day, even one at a time.
+    seconds_per_day: int = Field(3600, gt=0)
     # The sample replies use dates close to this one. Empty means now.
     business_start: datetime | None = datetime.fromisoformat("2026-12-21T09:00:00+05:30")
     wait_after_last_step_days: int = Field(3, ge=0)
 
     poll_seconds: int = Field(5, gt=0)
-    max_emails_per_round: int = Field(10, gt=0)
+    # Real seconds, give or take a quarter. Many emails at once look like spam to Gmail.
+    # 0 is only for tests.
+    seconds_between_emails: int = Field(60, ge=0)
+    # The app sets this one. No email leaves before it.
+    send_after: datetime | None = None
     max_reply_chars: int = Field(8000, gt=0)
     # Only email the test inbox. Turn off to email real customers.
     test_inbox_only: bool = True

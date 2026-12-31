@@ -1,12 +1,18 @@
 """Sends the playbook emails that are due, each one once."""
 
-from datetime import timedelta
+import logging
+import random
+from datetime import datetime, timedelta, timezone
 from email.utils import make_msgid
 
-from app import clock, lifecycle, mailbox
+from app import clock, lifecycle, mailbox, setup
 from app.config import Settings
 from app.inbox import plain_address
 from app.playbook import PLACEHOLDER, Playbook, fill, rupees
+
+
+log = logging.getLogger("worker")
+AFTER_A_LIMIT = timedelta(hours=1)
 
 
 class Blocked(RuntimeError):
@@ -133,14 +139,35 @@ def finish_interrupted(conn, mail: mailbox.Mail, book: Playbook) -> list[dict]:
     return again
 
 
-def send_due(conn, s: Settings, mail: mailbox.Mail, book: Playbook) -> int:
-    count = 0
-    for email in finish_interrupted(conn, mail, book):
-        count += deliver(conn, s, book, mail, email)
-    for _ in range(s.max_emails_per_round):
-        email = prepare_next(conn, s, book)
-        if email is None:
-            break
+def wait_until(conn, s: Settings) -> datetime | None:
+    """No email leaves before this moment. It is saved, so a restart or a start over keeps it."""
+    until = setup.current(conn, s).send_after
+    return until if until and until > datetime.now(timezone.utc) else None
+
+
+def _to_send(conn, s: Settings, mail: mailbox.Mail, book: Playbook):
+    yield from finish_interrupted(conn, mail, book)
+    while email := prepare_next(conn, s, book):
         if email is not True:
+            yield email
+
+
+def send_due(conn, s: Settings, mail: mailbox.Mail, book: Playbook) -> int:
+    """One email at a time, with a pause after each. Replies are still read during the pause."""
+    count = 0
+    if wait_until(conn, s):
+        return count
+    for email in _to_send(conn, s, mail, book):
+        gap = s.seconds_between_emails * random.uniform(0.75, 1.25)
+        if gap:  # saved before the email leaves, so a crash cannot make us send faster
+            setup.save(conn, send_after=datetime.now(timezone.utc) + timedelta(seconds=gap))
+        try:
             count += deliver(conn, s, book, mail, email)
+        except mailbox.SlowDown as why:
+            # The email stays as "sending". After the wait we first check if it left.
+            log.warning("%s. No emails for an hour", why)
+            setup.save(conn, send_after=datetime.now(timezone.utc) + AFTER_A_LIMIT)
+            break
+        if gap:
+            break
     return count

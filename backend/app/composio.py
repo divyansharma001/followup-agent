@@ -13,7 +13,7 @@ from email.message import EmailMessage
 import httpx
 
 from app.config import Settings
-from app.mailbox import TIMEOUT, LoginFailed, Position, Refused
+from app.mailbox import TIMEOUT, LoginFailed, Position, Refused, SlowDown
 
 log = logging.getLogger(__name__)
 
@@ -46,9 +46,11 @@ def _reason(answer: httpx.Response) -> str:
 
 
 class GmailError(RuntimeError):
-    def __init__(self, status: int, where: str):
+    def __init__(self, status: int, where: str, data=None):
         super().__init__(f"Gmail answered {status} for {where}")
         self.status = status
+        # https://developers.google.com/workspace/gmail/api/guides/handle-errors
+        self.too_fast = status == 429 or (status == 403 and "limitexceeded" in str(data).lower())
 
 
 class ComposioGmail:
@@ -115,7 +117,7 @@ class ComposioGmail:
         if result["status"] == 401:
             raise LoginFailed("Gmail access has ended. Connect the account again in Settings")
         if result["status"] >= 400:
-            raise GmailError(result["status"], f"{method} {path.split('/')[1]}")
+            raise GmailError(result["status"], f"{method} {path.split('/')[1]}", result.get("data"))
         return result.get("data") or {}
 
     # --- connecting an account from the Set up page ---
@@ -246,6 +248,12 @@ class ComposioGmail:
         except GmailError as error:
             if error.status == 400:
                 raise Refused("Gmail refused this email") from error
+            if error.too_fast:
+                raise SlowDown("Gmail asked us to slow down") from error
+            raise
+        except ComposioError as error:
+            if error.status == 429:
+                raise SlowDown("Composio asked us to slow down") from error
             raise
         # If this read fails, the email stays as "sending", and the next round finds it.
         return self._real_id(sent["id"]) or str(msg["Message-ID"])

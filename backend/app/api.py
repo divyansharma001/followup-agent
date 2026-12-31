@@ -178,11 +178,12 @@ class Timing(BaseModel):
     seconds_per_day: int | None = Field(None, ge=1, le=86400)
     wait_days: int | None = Field(None, ge=0, le=60)
     start_now: bool | None = None
+    seconds_between_emails: int | None = Field(None, ge=5, le=3600)
 
 
 @app.post("/api/setup/timing")
 def save_timing(body: Timing, conn: Conn) -> dict:
-    setup.set_timing(conn, body.seconds_per_day, body.wait_days, body.start_now)
+    setup.set_timing(conn, body.seconds_per_day, body.wait_days, body.start_now, body.seconds_between_emails)
     return {"ok": True}
 
 

@@ -1,11 +1,12 @@
 """Whole stories over a real mail server and a real database."""
 
 import smtplib
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 
 import pytest
 
-from app import clock, intake, mailbox, outbox
+from app import clock, intake, mailbox, outbox, setup, worker
 
 
 def test_full_cycle_without_a_reply(world):
@@ -198,3 +199,51 @@ def test_invoices_load_only_once(world):
     world.start()
     with pytest.raises(RuntimeError, match="already loaded"):
         intake.load(world.conn, world.s)
+
+
+def test_emails_leave_one_at_a_time(world):
+    world.s.seconds_between_emails = 60
+    sent = lambda: world.one("SELECT count(*) n FROM sent_emails WHERE status='sent'")["n"]
+    world.start()
+    world.tick()
+    assert sent() == 1  # the second round is too early
+    left = outbox.wait_until(world.conn, world.s) - datetime.now(timezone.utc)
+    assert timedelta(seconds=40) < left <= timedelta(seconds=75)
+    world.reply("> hello", to_invoice="INV-101")
+    world.tick()
+    assert world.one("SELECT count(*) n FROM replies")["n"] == 1  # replies do not wait
+    setup.save(world.conn, send_after=datetime.now(timezone.utc))
+    world.tick()
+    assert sent() == 2
+
+
+def test_a_mail_limit_stops_sending_for_an_hour(world, monkeypatch):
+    monkeypatch.setattr(worker, "get_settings", lambda: world.s)
+    tries, real = [], mailbox.PasswordMail.send
+
+    def too_many(self, msg):
+        tries.append(msg)
+        raise mailbox.SlowDown("Gmail asked us to slow down")
+    monkeypatch.setattr(mailbox.PasswordMail, "send", too_many)
+    world.start()
+    world.tick()
+    assert len(tries) == 1
+    assert "slow down" in worker.slowed_down(world.conn)
+    monkeypatch.setattr(mailbox.PasswordMail, "send", real)
+    setup.save(world.conn, send_after=datetime.now(timezone.utc))
+    world.tick()
+    assert worker.slowed_down(world.conn) is None
+    assert world.one("SELECT count(*) n FROM sent_emails WHERE status='sent'")["n"] == 43
+
+
+@pytest.mark.parametrize("code, text, error", [
+    (421, b"4.7.0 Try again later", mailbox.SlowDown), (550, b"5.4.5 Daily user sending limit exceeded", mailbox.SlowDown),
+    (550, b"5.1.1 No such user", mailbox.Refused)])
+def test_mail_server_limits_are_not_bad_addresses(world, code, text, error):
+    class Server:
+        def send_message(self, msg):
+            raise smtplib.SMTPDataError(code, text)
+    mail = mailbox.PasswordMail.__new__(mailbox.PasswordMail)
+    mail._smtp = Server()
+    with pytest.raises(error):
+        mail.send({})

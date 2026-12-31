@@ -171,12 +171,15 @@ def set_ai(conn, s: Settings, key: str) -> None:
     save(conn, **values)
 
 
-def set_timing(conn, seconds_per_day: int | None, wait_days: int | None, start_now: bool | None) -> None:
+def set_timing(conn, seconds_per_day: int | None, wait_days: int | None, start_now: bool | None,
+               seconds_between_emails: int | None = None) -> None:
     with conn.transaction():
         if seconds_per_day is not None:
             save(conn, seconds_per_day=seconds_per_day)
             if started(conn):
                 clock.change(conn, seconds_per_day=seconds_per_day)
+        if seconds_between_emails is not None:
+            save(conn, seconds_between_emails=seconds_between_emails)
         if wait_days is not None:
             save(conn, wait_after_last_step_days=wait_days)
         if start_now is not None and not started(conn):
@@ -255,6 +258,7 @@ def show(conn, s: Settings, base: Settings, book: Playbook) -> dict:
         "preview": preview,
         "steps": [{"name": step.name, "day": step.day} for step in book.steps],
         "seconds_per_day": running["seconds_per_day"] if running else s.seconds_per_day,
+        "seconds_between_emails": s.seconds_between_emails,
         "wait_days": s.wait_after_last_step_days,
         "start_now": s.business_start is None,
         "start_date": base.business_start,

@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { Failure, post, type SetupState, type SetupStep, useLive } from "./api";
-import { aiName, AIForm, DayLength, InboxForm, MailForm } from "./connections";
+import { aiName, AIForm, DayLength, EmailGap, InboxForm, MailForm, sendingTime } from "./connections";
 import { Button, Field, Head, Icon, Loading, Problem } from "./ui";
 import { day } from "./words";
 
@@ -72,6 +72,7 @@ function Review({ setup, first, onDone, onStart, onFail }: {
           <p>{setup.preview.body}</p>
         </figure>
       )}
+      <EmailGap value={setup.seconds_between_emails} onChange={(s) => save({ seconds_between_emails: s })} />
       <div className="pair">
         <DayLength value={setup.seconds_per_day} onChange={(s) => save({ seconds_per_day: s })} />
         {setup.start_date && (
@@ -83,6 +84,7 @@ function Review({ setup, first, onDone, onStart, onFail }: {
           </Field>
         )}
       </div>
+      <p className="muted">Emails go out one at a time. The first {setup.file.invoices} take about {sendingTime(setup.file.invoices, setup.seconds_between_emails)}.</p>
       {first && <Problem>{first}</Problem>}
       <div className="buttons">
         <Button kind="main" disabled={busy || !setup.file.invoices} onClick={start}>{busy ? "Checking the connections" : `Start and send ${setup.file.invoices} emails`}</Button>

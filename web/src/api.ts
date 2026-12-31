@@ -32,6 +32,7 @@ export interface SetupState {
   preview: { subject: string; body: string } | null;
   steps: { name: string; day: number }[];
   seconds_per_day: number;
+  seconds_between_emails: number;
   wait_days: number;
   start_now: boolean;
   start_date: string | null;

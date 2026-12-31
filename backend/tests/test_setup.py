@@ -204,7 +204,8 @@ def test_a_new_agent_account_starts_from_its_own_end(world, web):
 
 def test_timing_changes_the_running_clock(world, web):
     begin(world, web)
-    ok(web, "timing", seconds_per_day=300, wait_days=5)
+    ok(web, "timing", seconds_per_day=300, wait_days=5, seconds_between_emails=120)
+    assert web.get("/api/setup").json()["seconds_between_emails"] == 120
     assert web.get("/api/state").json()["seconds_per_day"] == 300
     assert web.get("/api/setup").json()["wait_days"] == 5
     clock.change(world.conn, seconds_per_day=30)  # what the speed command does

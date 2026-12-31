@@ -16,6 +16,7 @@ from test_act import promise
 class PretendGmail:
     def __init__(self, me):
         self.broken = {}  # account: error code
+        self.limit, self.tries = False, 0
         self.me, self.mails, self.history, self.oldest = me, {}, 100, 0
         self.status, self.lose_answer, self.accounts = None, False, ["acc_1"]
 
@@ -57,6 +58,9 @@ class PretendGmail:
             return 200, {"history": new[cut:cut + 1], "historyId": str(self.history)} | (
                 {"nextPageToken": str(cut + 1)} if cut + 1 < len(new) else {})
         if path == "/messages/send":
+            self.tries += 1
+            if self.limit:
+                return 429, None
             raw = base64.urlsafe_b64decode(body["raw"])
             changed = re.sub(rb"(?mi)^Message-ID:\s*<[^>]*>", b"Message-ID: <gmail-%d@mail.gmail.com>" % len(self.mails), raw, count=1)
             assert changed != raw
@@ -177,3 +181,17 @@ def test_an_account_chosen_in_the_env_file_works_alone(world, gmail):
     world.s.composio_account_id = "acc_1"
     world.start()
     assert len(gmail.mails) == 43
+
+
+@pytest.mark.parametrize("status, data, too_fast", [
+    (429, None, True), (403, {"error": {"errors": [{"reason": "userRateLimitExceeded"}]}}, True),
+    (403, {"error": {"errors": [{"reason": "insufficientPermissions"}]}}, False)])
+def test_gmail_limits_are_recognised(status, data, too_fast):
+    assert composio.GmailError(status, "POST messages", data).too_fast is too_fast
+
+
+def test_gmail_limit_sends_nothing_more(world, gmail):
+    gmail.limit = True
+    world.start()
+    world.tick()
+    assert not gmail.mails and gmail.tries == 1
