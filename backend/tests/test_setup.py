@@ -72,7 +72,7 @@ def wrong(web, path, step, text, **body):
 
 def test_set_up_with_a_password_then_start(world, web):
     shown = web.get("/api/setup").json()
-    assert (shown["file"]["invoices"], shown["file"]["customers"], shown["file"]["total_paise"]) == (43, 20, 98_88_360_00)
+    assert (shown["file"]["invoices"], shown["file"]["customers"]) == (43, 20)
     assert "INV-101" in shown["preview"]["subject"] and not shown["started"]
     assert not any(shown[k]["ready"] for k in ("mail", "inbox", "ai"))
 
@@ -106,6 +106,8 @@ def test_secrets_never_come_back(world, web):
 
 def test_sign_in_with_google_through_composio(world, web, gmail):
     wrong(web, "mail/composio", "mail", "refused this key", key="bad")
+    for key in ("ck_bad", "uak_bad"):
+        wrong(web, "mail/composio", "mail", "project key, which starts with ak_", key=key)
     assert ok(web, "mail/composio", key="good-key-12345") == {"accounts": []}
     link = ok(web, "mail/composio/link", key="good-key-12345")
     assert link == {"url": "https://connect.example/x", "account_id": "acc_1"}

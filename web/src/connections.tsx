@@ -102,7 +102,7 @@ function Composio({ setup, first, onDone, onSwitch }: FormProps & { onSwitch: ()
     <form className="form" onSubmit={check}>
       <Field label="Composio API key" hint={saved
         ? `Leave empty to keep the key${setup.mail.key_end ? ` ending in ${setup.mail.key_end}` : " you saved"}.`
-        : <>Find it in <a href="https://platform.composio.dev" target="_blank" rel="noopener noreferrer">your Composio account</a>. You sign in on Google's page, so this app never sees your Gmail password.</>}>
+        : <>It starts with ak_. In <a href="https://platform.composio.dev" target="_blank" rel="noopener noreferrer">Composio</a>, go to Settings, Project Settings, API Keys.</>}>
         {(id, h) => <input id={id} {...secret} aria-describedby={h} value={key} onChange={(e) => setKey(e.target.value)} />}
       </Field>
       {(error ?? first) && <Problem>{error ?? first}</Problem>}

@@ -28,7 +28,7 @@ export interface SetupState {
   mail: { ready: boolean; email: string; by: "composio" | "password" | null; key_end: string | null };
   inbox: { ready: boolean; email: string; example: string | null };
   ai: { ready: boolean; model: string; key_end: string | null };
-  file: { invoices: number; customers: number; total_paise: number; problem: string | null };
+  file: { invoices: number; customers: number; problem: string | null };
   preview: { subject: string; body: string } | null;
   steps: { name: string; day: number }[];
   seconds_per_day: number;

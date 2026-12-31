@@ -54,32 +54,40 @@ const Logo = () => (
 function Workspace() {
   const [page, id, name] = useRoute();
   const { data: state, error, refresh } = useLive<AppState>("/state", 2000);
-  const tab = !state?.loaded ? "setup" : PAGES.some((p) => p.id === page) ? page! : "home";
-  const pages = state?.loaded ? PAGES : state ? [{ id: "setup", label: "Set up", short: "Set up", icon: "spark" as const }] : [];
+  const tab = PAGES.some((p) => p.id === page) ? page! : "home";
 
   const trouble = error
     ?? (state?.agent === "stopped" ? "The agent has stopped. No emails are being sent or read. Start the worker again."
       : state?.agent === "problem" ? `${state.problem}.` : null);
+
+  if (!state) return <main className="alone"><Logo />{trouble ? <p role="alert">{trouble}</p> : <p className="sr" role="status">Loading</p>}</main>;
+
+  // Before the first start there is only one page, so there is no menu.
+  if (!state.loaded) return (
+    <div className="first-run">
+      <p className="brand"><Logo />Follow-up</p>
+      {trouble && <div className="banner" role="alert">{trouble}</div>}
+      <main><Setup onStart={async () => { await refresh(); location.hash = "#/home"; }} /></main>
+    </div>
+  );
 
   return (
     <div className="shell">
       <header className="side">
         <a className="brand" href={`#/${tab}`}><Logo />Follow-up</a>
         <nav aria-label="Pages">
-          {pages.map((p) => (
+          {PAGES.map((p) => (
             <a key={p.id} href={`#/${p.id}`} aria-current={tab === p.id ? "page" : undefined}>
-              <Icon name={p.icon} /><span className="long">{p.label}</span><span className="short" aria-hidden="true">{p.short}</span>{p.id === "attention" && !!state?.attention && <span className="badge">{state.attention}</span>}
+              <Icon name={p.icon} /><span className="long">{p.label}</span><span className="short" aria-hidden="true">{p.short}</span>{p.id === "attention" && !!state.attention && <span className="badge">{state.attention}</span>}
             </a>
           ))}
         </nav>
-        {state && <Status state={state} onChange={refresh} />}
+        <Status state={state} onChange={refresh} />
       </header>
       <div className="page">
-        {trouble && <div className="banner" role="alert">{trouble}{state?.loaded && state.agent === "problem" && !error && <> <a href="#/settings">Open settings</a></>}</div>}
+        {trouble && <div className="banner" role="alert">{trouble}{state.agent === "problem" && !error && <> <a href="#/settings">Open settings</a></>}</div>}
         <main>
-          {!state ? <Loading />
-            : tab === "setup" ? <Setup onStart={async () => { await refresh(); location.hash = "#/home"; }} />
-            : tab === "invoices" ? id ? (id === "of" ? <Invoices key={name} customer={decodeURIComponent(name ?? "")} /> : <Invoice key={id} number={decodeURIComponent(id)} />) : <Invoices />
+          {tab === "invoices" ? id ? (id === "of" ? <Invoices key={name} customer={decodeURIComponent(name ?? "")} /> : <Invoice key={id} number={decodeURIComponent(id)} />) : <Invoices />
             : tab === "activity" ? <Activity />
             : tab === "settings" ? <Settings state={state} onChange={refresh} />
             : !state.now ? <Loading />
@@ -93,7 +101,6 @@ function Workspace() {
 
 function Status({ state, onChange }: { state: AppState; onChange: () => Promise<void> }) {
   const clock = useClock(state, onChange);
-  if (!state.loaded) return <div className="status"><small>Agent</small><strong>Not started</strong><span>No emails sent</span></div>;
   const next = !state.next_email_at ? "No emails planned"
     : state.next_email_at <= state.now! ? "Sending emails now" : `Next email ${shortDay(state.next_email_at)}`;
   return (

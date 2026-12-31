@@ -1,8 +1,8 @@
 import { type ReactNode, useState } from "react";
 import { Failure, post, type SetupState, type SetupStep, useLive } from "./api";
 import { aiName, AIForm, DayLength, InboxForm, MailForm } from "./connections";
-import { Button, Field, Head, Icon, Loading, Problem, Tile } from "./ui";
-import { day, money } from "./words";
+import { Button, Field, Head, Icon, Loading, Problem } from "./ui";
+import { day } from "./words";
 
 type Step = SetupStep | "review";
 
@@ -33,7 +33,6 @@ export function Setup({ onStart }: { onStart: () => Promise<void> }) {
       <Head title="Set up your agent" lead="Connect four things. Nothing is sent until you press Start." search={false} />
       {error && <Problem>{error}</Problem>}
       {setup.file.problem && <Problem>{setup.file.problem}</Problem>}
-      <div className="setup">
       <ol className="steps card">
         {steps.map((s, n) => {
           const now = s.id === open;
@@ -51,29 +50,7 @@ export function Setup({ onStart }: { onStart: () => Promise<void> }) {
           );
         })}
       </ol>
-      <Plan setup={setup} />
-      </div>
     </>
-  );
-}
-
-/** What pressing Start will do. */
-function Plan({ setup }: { setup: SetupState }) {
-  const last = setup.steps.at(-1)!;
-  return (
-    <aside className="plan">
-      <section className="agent">
-        <div><p>To collect</p><h2>{money(setup.file.total_paise)}</h2><span>{setup.file.invoices} overdue invoices from {setup.file.customers} customers</span></div>
-      </section>
-      <section className="card pad">
-        <h2>What the agent will do</h2>
-        <ol className="timeline">
-          {setup.steps.map((s) => <li key={s.day}><Tile icon="mail" tone="lilac" /><span><b>{s.name}</b><small>{s.day ? `Day ${s.day}, if not paid` : "As soon as you press Start"}</small></span></li>)}
-          <li><Tile icon="person" tone="peach" /><span><b>You decide</b><small>Day {last.day + setup.wait_days}, if there is no reply</small></span></li>
-        </ol>
-        <p className="hint">It reads replies all the time. A promise, a dispute or "we paid" stops the emails.</p>
-      </section>
-    </aside>
   );
 }
 

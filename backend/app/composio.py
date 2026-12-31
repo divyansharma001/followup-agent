@@ -15,6 +15,7 @@ from app.config import Settings
 from app.mailbox import TIMEOUT, LoginFailed, Position, Refused
 
 COMPOSIO = "https://backend.composio.dev/api/v3.1"
+OTHER_KEYS = ("ck_", "uak_")  # for personal use, and for the command line tool
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 # Marks our saved position as a Gmail history number, not an IMAP one.
 HISTORY = 1
@@ -50,7 +51,9 @@ class ComposioGmail:
     def _call(self, method: str, path: str, **more) -> dict:
         answer = self.http.request(method, f"{COMPOSIO}{path}", **more)
         if answer.status_code == 401:
-            raise KeyRefused("Composio refused this key. Copy it again")
+            if self.s.composio_api_key.startswith(OTHER_KEYS):
+                raise KeyRefused("This is a different kind of Composio key. Use a project key, which starts with ak_")
+            raise KeyRefused("Composio refused this key. Copy the whole key again, or make a new one")
         if answer.status_code == 403:
             raise KeyRefused("This Composio key is not allowed to do this. Use a key that may run proxy execute")
         answer.raise_for_status()

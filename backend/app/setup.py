@@ -241,7 +241,7 @@ def show(conn, s: Settings, base: Settings, book: Playbook) -> dict:
                   if rows and s.customer_inbox else None},
         "ai": {"ready": s.ai_is_set, "model": s.llm_model, "key_end": end(s.llm_api_key)},
         "file": {"invoices": len(rows), "customers": len({r.customer for r in rows}),
-                 "total_paise": sum(r.amount_paise for r in rows), "problem": problem},
+                 "problem": problem},
         "preview": preview,
         "steps": [{"name": step.name, "day": step.day} for step in book.steps],
         "seconds_per_day": running["seconds_per_day"] if running else s.seconds_per_day,

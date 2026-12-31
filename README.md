@@ -30,7 +30,7 @@ Then open http://localhost:8080.
 The page asks for four things, and tries each one before it moves on:
 
 1. **Gmail:** the account the agent sends from. There are two ways to connect it:
-   - **Composio:** paste your Composio API key, then sign in on Google's page. The key must be allowed to use "proxy execute".
+   - **Composio:** paste your Composio project key (it starts with `ak_`, and is under Project Settings, API Keys), then sign in on Google's page. The key must be allowed to use "proxy execute".
    - **App password:** turn on 2-step verification, then make a password at https://myaccount.google.com/apppasswords.
 2. **Test inbox:** the second account. `you@gmail.com` becomes `you+sharma.traders@gmail.com` and so on, one address per customer.
 3. **AI key:** from OpenRouter or OpenAI.
