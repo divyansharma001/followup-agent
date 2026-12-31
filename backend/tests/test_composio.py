@@ -9,12 +9,13 @@ from email.message import EmailMessage
 import httpx
 import pytest
 
-from app import clock, composio, mailbox
+from app import clock, composio, mailbox, worker
 from test_act import promise
 
 
 class PretendGmail:
     def __init__(self, me):
+        self.broken = {}  # account: error code
         self.me, self.mails, self.history, self.oldest = me, {}, 100, 0
         self.status, self.lose_answer, self.accounts = None, False, ["acc_1"]
 
@@ -28,8 +29,15 @@ class PretendGmail:
         if request.headers["x-api-key"] != "good":
             return httpx.Response(401, json={})
         if request.url.path.endswith("/connected_accounts"):
-            return httpx.Response(200, json={"items": [{"id": i} for i in self.accounts]})
+            return httpx.Response(200, json={"items": [{"id": i, "user_id": f"owner of {i}"} for i in self.accounts]})
+        if request.method == "GET":
+            account = request.url.path.split("/")[-1]
+            return httpx.Response(200, json={"status": "ACTIVE", "user_id": f"owner of {account}"})
         ask = json.loads(request.content)
+        if ask.get("user_id") != f"owner of {ask['connected_account_id']}":  # as in a project with 2FA
+            return httpx.Response(400, json={"error": {"message": "user_id is required.", "status": 400}})
+        if ask["connected_account_id"] in self.broken:
+            return httpx.Response(self.broken[ask["connected_account_id"]], json={"error": {"message": "Account is broken."}})
         assert ask["connected_account_id"] == "acc_1" and ask["endpoint"].startswith(composio.GMAIL)
         path = ask["endpoint"].removeprefix(composio.GMAIL)
         status, data = self.answer(ask["method"], path, {p["name"]: p["value"] for p in ask["parameters"]}, ask.get("body"))
@@ -154,3 +162,18 @@ def test_clear_errors_and_nothing_sent(world, gmail):
     problem("Connect the account again")
     gmail.status, gmail.me = None, "someone@else.test"
     problem("not the agent")
+
+
+def test_the_agent_page_shows_why_composio_failed(world, gmail):
+    gmail.broken = {"acc_1": 422}
+    with pytest.raises(composio.ComposioError) as error:
+        world.start()
+    assert worker.explain(error.value) == (
+        "The agent cannot use its mail account. Composio answered with error 422: Account is broken")
+
+
+def test_an_account_chosen_in_the_env_file_works_alone(world, gmail):
+    gmail.accounts = ["a", "acc_1"]
+    world.s.composio_account_id = "acc_1"
+    world.start()
+    assert len(gmail.mails) == 43

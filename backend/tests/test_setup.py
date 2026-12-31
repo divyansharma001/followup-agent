@@ -35,7 +35,8 @@ class PretendComposio(PretendGmail):
                 self.status_of["acc_1"] = "INITIATED"
                 return httpx.Response(201, json={"redirect_url": "https://connect.example/x", "connected_account_id": "acc_1"})
             if path.startswith("/connected_accounts/"):
-                return httpx.Response(200, json={"status": self.status_of[path.split("/")[-1]]})
+                return httpx.Response(200, json={
+                    "status": self.status_of[path.split("/")[-1]], "user_id": f"owner of {path.split('/')[-1]}"})
         return super().__call__(request)
 
 
@@ -123,6 +124,23 @@ def test_sign_in_with_google_through_composio(world, web, gmail):
     assert ok(web, "mail/composio") == {"accounts": [{"id": "acc_1", "email": world.s.agent_email}]}
     gmail.status_of["acc_1"] = "FAILED"
     wrong(web, "mail/composio/finish", "mail", "did not finish", **done)
+
+
+def test_a_broken_gmail_account_does_not_hide_the_others(world, web, gmail):
+    gmail.accounts, gmail.broken = ["old", "acc_1"], {"old": 422}
+    assert ok(web, "mail/composio", key="good") == {"accounts": [{"id": "acc_1", "email": world.s.agent_email}]}
+
+
+def test_composio_problems_are_explained(world, web, gmail, monkeypatch):
+    gmail.accounts, gmail.broken = ["acc_1"], {"acc_1": 500}
+    wrong(web, "mail/composio", "mail", "Composio answered with error 500: Account is broken.", key="good")
+    gmail.broken, gmail.status_of = {"acc_1": 422}, {"acc_1": "ACTIVE"}
+    wrong(web, "mail/composio/finish", "mail", "error 422: Account is broken.", key="good", account_id="acc_1")
+
+    def offline(self, *_, **__):
+        raise httpx.ConnectError("no internet")
+    monkeypatch.setattr(composio.ComposioGmail, "_call", offline)
+    wrong(web, "mail/composio", "mail", "Check your internet connection", key="good")
 
 
 @pytest.mark.parametrize("code, text", [(401, "refused"), (402, "no credit"), (404, "cannot use the model"), (500, "Try again")])

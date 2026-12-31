@@ -8,7 +8,7 @@ import time
 import httpx
 
 from app import act, db, inbox, mailbox, outbox, playbook, setup, understand
-from app.composio import GmailError
+from app.composio import ComposioError, GmailError
 from app.config import Settings, get_settings
 
 log = logging.getLogger("worker")
@@ -56,8 +56,8 @@ def report(problem: str | None = None) -> None:
 
 
 def explain(error: Exception) -> str:
-    """A plain sentence. Never the raw error, which may hold private details."""
-    if isinstance(error, mailbox.LoginFailed):
+    """A plain sentence. Never an unknown raw error, which may hold private details."""
+    if isinstance(error, (mailbox.LoginFailed, ComposioError)):
         return f"The agent cannot use its mail account. {error}"
     if isinstance(error, (OSError, smtplib.SMTPException, imaplib.IMAP4.error, httpx.HTTPError, GmailError)):
         return "The agent cannot reach the mail server. No emails are going out"

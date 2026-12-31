@@ -5,6 +5,7 @@ Each connection is tried for real before it is saved.
 """
 
 import imaplib
+import logging
 import smtplib
 from contextlib import contextmanager
 from datetime import datetime
@@ -15,10 +16,12 @@ import psycopg
 from pydantic import ValidationError
 
 from app import clock, inbox, intake, mailbox, understand
-from app.composio import ComposioGmail, GmailError
+from app.composio import ComposioError, ComposioGmail, GmailError
 from app.config import ROOT, Settings
 from app.inbox import plain_address
 from app.playbook import Playbook, fill
+
+log = logging.getLogger(__name__)
 
 ONE_START = 4209
 ONE_AT_A_TIME = 4210  # a round of the agent, or a start over, never both
@@ -67,7 +70,11 @@ def _mail_problems(service: str = "Gmail"):
         yield
     except mailbox.LoginFailed as error:
         raise Problem("mail", f"{error}.") from error
-    except (OSError, smtplib.SMTPException, imaplib.IMAP4.error, httpx.HTTPError, GmailError) as error:
+    except (ComposioError, GmailError) as error:
+        log.warning("%s", error)
+        raise Problem("mail", f"{error}.") from error
+    except (OSError, smtplib.SMTPException, imaplib.IMAP4.error, httpx.HTTPError) as error:
+        log.warning("Could not reach %s: %s", service, type(error).__name__)
         raise Problem("mail", f"Could not reach {service}. Check your internet connection and try again.") from error
 
 
@@ -78,14 +85,15 @@ def _two_accounts(s: Settings, step: str) -> None:
 
 
 def connect_with_password(conn, s: Settings, email: str, password: str) -> None:
-    new = _with(s, "mail", agent_email=email, agent_password=password, composio_api_key="", composio_account_id="")
+    new = _with(s, "mail", agent_email=email, agent_password=password, composio_api_key="", composio_account_id="",
+                composio_user_id="")
     if not new.mail_is_set:
         raise Problem("mail", "Enter the Gmail address and its app password.")
     _two_accounts(new, "mail")
     with _mail_problems(), mailbox.connect(new) as mail:
         mail.check()
     save(conn, agent_email=new.agent_email, agent_password=new.agent_password,
-         composio_api_key="", composio_account_id="")
+         composio_api_key="", composio_account_id="", composio_user_id="")
 
 
 def _composio_key(s: Settings, key: str) -> str:
@@ -110,11 +118,13 @@ def composio_finish(conn, s: Settings, key: str, account: str) -> bool:
     """False while the person is still on Google's page."""
     key = _composio_key(s, key)
     with _mail_problems("Composio"), ComposioGmail(_with(s, "mail", composio_api_key=key)) as c:
-        email = c.signed_in_as(account)
-    if email is None:
+        found = c.signed_in_as(account)
+    if found is None:
         return False
+    email, user = found
     _two_accounts(_with(s, "mail", agent_email=email), "mail")
-    save(conn, agent_email=email, agent_password="", composio_api_key=key, composio_account_id=account)
+    save(conn, agent_email=email, agent_password="", composio_api_key=key, composio_account_id=account,
+         composio_user_id=user)
     return True
 
 

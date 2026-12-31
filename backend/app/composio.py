@@ -5,6 +5,7 @@ https://docs.composio.dev/reference/api-reference/tools/postToolsExecuteProxy
 """
 
 import base64
+import logging
 from collections.abc import Iterator
 from datetime import timedelta
 from email.message import EmailMessage
@@ -13,6 +14,8 @@ import httpx
 
 from app.config import Settings
 from app.mailbox import TIMEOUT, LoginFailed, Position, Refused
+
+log = logging.getLogger(__name__)
 
 COMPOSIO = "https://backend.composio.dev/api/v3.1"
 OTHER_KEYS = ("ck_", "uak_")  # for personal use, and for the command line tool
@@ -26,6 +29,22 @@ class KeyRefused(LoginFailed):
     """The problem is the Composio key, not one Gmail account."""
 
 
+class ComposioError(RuntimeError):
+    """Composio answered, but with an error. The message is its own reason."""
+
+    def __init__(self, status: int, reason: str):
+        super().__init__(f"Composio answered with error {status}" + (f": {reason}" if reason else ""))
+        self.status = status
+        self.temporary = status == 429 or status >= 500
+
+
+def _reason(answer: httpx.Response) -> str:
+    try:
+        return str(answer.json()["error"]["message"]).strip().rstrip(".")[:300]
+    except (ValueError, KeyError, TypeError):
+        return ""
+
+
 class GmailError(RuntimeError):
     def __init__(self, status: int, where: str):
         super().__init__(f"Gmail answered {status} for {where}")
@@ -33,7 +52,8 @@ class GmailError(RuntimeError):
 
 
 class ComposioGmail:
-    account: tuple[str, str] | None = None  # (key, account id), found once per run
+    # Composio wants the account and the user it belongs to.
+    account: tuple[str, tuple[str, str]] | None = None  # (key, (account id, user id)), found once per run
 
     def __init__(self, s: Settings, transport: httpx.BaseTransport | None = None):
         self.s = s
@@ -56,35 +76,41 @@ class ComposioGmail:
             raise KeyRefused("Composio refused this key. Copy the whole key again, or make a new one")
         if answer.status_code == 403:
             raise KeyRefused("This Composio key is not allowed to do this. Use a key that may run proxy execute")
-        answer.raise_for_status()
+        if answer.is_error:
+            raise ComposioError(answer.status_code, _reason(answer))
         return answer.json()
 
-    def _connected(self) -> list[str]:
+    def _connected(self) -> list[tuple[str, str]]:
         found = self._call("GET", "/connected_accounts", params={"toolkit_slugs": "gmail", "statuses": "ACTIVE"})
-        return [a["id"] for a in found["items"]]
+        return [(a["id"], a.get("user_id") or "") for a in found["items"]]
 
-    def _account(self) -> str:
-        if self.s.composio_account_id:
-            return self.s.composio_account_id
+    def _account(self) -> tuple[str, str]:
+        chosen = self.s.composio_account_id
+        if chosen and self.s.composio_user_id:
+            return chosen, self.s.composio_user_id
         known = ComposioGmail.account
-        if known and known[0] == self.s.composio_api_key:
+        if known and known[0] == self.s.composio_api_key and chosen in ("", known[1][0]):
             return known[1]
-        ids = self._connected()
-        if not ids:
+        if chosen:
+            found = [(chosen, self._call("GET", f"/connected_accounts/{chosen}").get("user_id") or "")]
+        else:
+            found = self._connected()
+        if not found:
             raise LoginFailed("No Gmail account is connected in Composio")
-        if len(ids) > 1:
+        if len(found) > 1:
             raise LoginFailed("Composio has several Gmail accounts. Choose one in Settings")
-        ComposioGmail.account = (self.s.composio_api_key, ids[0])
-        return ids[0]
+        ComposioGmail.account = (self.s.composio_api_key, found[0])
+        return found[0]
 
     def _gmail(self, method: str, path: str, query: dict | None = None, body: dict | None = None,
-               account: str | None = None) -> dict:
-        ask = {"endpoint": GMAIL + path, "method": method, "connected_account_id": account or self._account(),
+               account: tuple[str, str] | None = None) -> dict:
+        account_id, user_id = account or self._account()
+        ask = {"endpoint": GMAIL + path, "method": method, "connected_account_id": account_id,
                "parameters": [{"name": k, "value": str(v), "type": "query"} for k, v in (query or {}).items()]}
         if body is not None:
             ask["body"] = body
-        if self.s.composio_user_id:
-            ask["user_id"] = self.s.composio_user_id
+        if user_id:
+            ask["user_id"] = user_id
         result = self._call("POST", "/tools/execute/proxy", json=ask)
         if result["status"] == 401:
             raise LoginFailed("Gmail access has ended. Connect the account again in Settings")
@@ -99,11 +125,13 @@ class ComposioGmail:
         found = []
         for account in self._connected():
             try:
-                found.append({"id": account, "email": self._address(account)})
+                found.append({"id": account[0], "email": self._address(account)})
             except KeyRefused:
                 raise
-            except (LoginFailed, GmailError):
-                continue  # this one no longer works
+            except (LoginFailed, GmailError, ComposioError) as error:
+                if getattr(error, "temporary", False):
+                    raise
+                log.warning("Skipped a Gmail account in Composio: %s", error)  # this one no longer works
         return found
 
     def sign_in_link(self, back_to: str) -> dict:
@@ -116,16 +144,17 @@ class ComposioGmail:
             "auth_config_id": config, "user_id": "followup-agent", "callback_url": back_to})
         return {"url": link["redirect_url"], "account_id": link["connected_account_id"]}
 
-    def signed_in_as(self, account: str) -> str | None:
-        """The Gmail address, or None while the person has not finished."""
-        status = self._call("GET", f"/connected_accounts/{account}")["status"]
+    def signed_in_as(self, account: str) -> tuple[str, str] | None:
+        """The Gmail address and its Composio user, or None while the person has not finished."""
+        found = self._call("GET", f"/connected_accounts/{account}")
+        status, user = found["status"], found.get("user_id") or ""
         if status == "ACTIVE":
-            return self._address(account)
+            return self._address((account, user)), user
         if status in ("INITIALIZING", "INITIATED"):
             return None
         raise LoginFailed("The Google sign-in did not finish. Try again")
 
-    def _address(self, account: str) -> str:
+    def _address(self, account: tuple[str, str]) -> str:
         return self._gmail("GET", "/profile", account=account)["emailAddress"].lower()
 
     # --- the four actions ---
